@@ -1,5 +1,5 @@
 // Έλεγχος Γλώσσας: node test/glossa_test.js (πρέπει να βγάζει bad 0)
-const L = require('../js/glossa.js');
+const L = require('../js/glossa.js'); require('../js/glossa-more.js');
 let bad = 0, n = 0;
 const check = (q, where) => {
   n++; const want = q.level === 3 ? 5 : 4, e = [];
