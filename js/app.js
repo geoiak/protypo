@@ -12,12 +12,16 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 // ---------- Κατάσταση ----------
 const KEY = 'protypo.v1';
 function fresh() { const cat = {}; CATS.forEach(c => cat[c] = { lv: 1, streak: 0, miss: 0, seen: 0, ok: 0, secs: 0 }); return { cat, review: [], days: {}, theorySeen: {}, theoryOpens: {}, exams: [], queue: [], realSeen: {}, textSeen: {}, name: '', dx: {}, dxRes: [], pdays: {} }; }
-let S; try { S = JSON.parse(localStorage.getItem(KEY)) || fresh(); } catch { S = fresh(); }
+// Χρήστες (προφίλ) στην ίδια συσκευή: ο πρώτος κρατά το παλιό κλειδί, οι υπόλοιποι KEY.<id>.
+const PKEY = 'protypo.profiles', skey = id => id === 'p1' ? KEY : KEY + '.' + id;
+let P; try { P = JSON.parse(localStorage.getItem(PKEY)); } catch { } P = P || { cur: 'p1', list: [] };
+let S; try { S = JSON.parse(localStorage.getItem(skey(P.cur))) || fresh(); } catch { S = fresh(); }
 CATS.forEach(c => S.cat[c] = S.cat[c] || { lv: 1, streak: 0, miss: 0, seen: 0, ok: 0, secs: 0 }); S.textSeen = S.textSeen || {}; S.dx = S.dx || {}; S.dxRes = S.dxRes || []; S.pdays = S.pdays || {};
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } };
+const save = () => { try { localStorage.setItem(skey(P.cur), JSON.stringify(S)); const u = P.list.find(x => x.id === P.cur); if (S.name && !u) P.list.push({ id: P.cur, name: S.name }); else if (u) u.name = S.name || u.name; localStorage.setItem(PKEY, JSON.stringify(P)); } catch { } };
 
 // ---------- Συγχρονισμός με Google Sheet ----------
 async function sync(manual) {
+  if (S.test) { S.queue = []; save(); if (manual) progress(); return; } // δοκιμαστικός χρήστης: τίποτα στο Sheet
   if (!CONFIG.SHEET_URL || !S.queue.length || (!navigator.onLine && !manual)) { if (manual) progress(); return; }
   const rows = S.queue.slice(0, 200);
   try {
@@ -33,6 +37,10 @@ async function sync(manual) {
 window.addEventListener('online', () => sync());
 
 // ---------- Βοηθητικά ----------
+// Μέρες προπόνησης αυτή την εβδομάδα (Δευτέρα–Κυριακή), με στόχο 5: χωρίς τιμωρητικό σερί.
+const WEEK_GOAL = 5;
+function weekDays() { const d = new Date(), k = (d.getDay() + 6) % 7; let n = 0; for (let i = 0; i <= k; i++) if (S.days[addDays(today(), -i)]) n++; return n; }
+const weekDots = () => Array.from({ length: WEEK_GOAL }, (_, i) => `<i class="${i < weekDays() ? 'on' : ''}"></i>`).join('');
 function dayStreak() { let n = 0, d = today(); if (!S.days[d]) d = addDays(d, -1); while (S.days[d]) { n++; d = addDays(d, -1); } return n; }
 function acc(c) { const x = S.cat[c]; return x.seen ? x.ok / x.seen : 0; }
 function weightedCat(list = openM()) {
@@ -265,7 +273,7 @@ function finish() {
   }
   const ups = [...new Set(R.levelUps || [])].map(c => `<li>⬆️ ${NAME(c)}: επίπεδο ${'★'.repeat(S.cat[c].lv)}</li>`).join('');
   const review = scored ? (isDx(R.mode) ? '<details class="card"><summary><b>Δες τις λύσεις (προαιρετικό)</b></summary>' : '<h3>Τα λάθη σου</h3>') + (R.results.filter(r => !r.ok).map(r => `<div class="card"><p>${esc(r.q.q)}</p>${r.q.svg ? `<div class="fig">${r.q.svg}</div>` : ''}<p>Έδωσες: <s>${r.chosen != null ? esc(r.q.options[r.chosen]) : '—'}</s> · Σωστό: <b>${esc(r.q.options[r.q.answer])}</b></p><p class="muted">${esc(r.q.solution)}</p></div>`).join('') || '<p>Κανένα! 🏆</p>')  + (isDx(R.mode) ? '</details>' : '') : '';
-  view(`<div class="center"><div class="emoji">${ok / n >= .8 ? '🏆' : ok / n >= .5 ? '💪' : '🌱'}</div><h2>${ok}/${n} σωστές</h2>${score}<p class="muted">${mins} λεπτά · σερί ${dayStreak()} ${dayStreak() === 1 ? 'μέρα' : 'μέρες'} 🔥</p>${ups ? `<ul class="ups">${ups}</ul>` : ''}</div>${dxInfo}${review}<button class="primary wide" onclick="home()">Τέλος</button>`);
+  view(`<div class="center"><div class="emoji">${ok / n >= .8 ? '🏆' : ok / n >= .5 ? '💪' : '🌱'}</div><h2>${ok}/${n} σωστές</h2>${score}<p class="muted">${mins} λεπτά · αυτή την εβδομάδα ${weekDays()}/${WEEK_GOAL} μέρες</p>${ups ? `<ul class="ups">${ups}</ul>` : ''}</div>${dxInfo}${review}<button class="primary wide" onclick="home()">Τέλος</button>`);
   R = null; sync();
 }
 
@@ -306,12 +314,11 @@ function progress() {
   const ex = S.exams.slice(-8).map(e => `<li>${e.date} · ${EXN[e.mode] || (e.mode.startsWith('past') ? 'Θέματα ' + (e.mode.startsWith('pastL:') ? 'Γλώσσας ' : 'Μαθ. ') + e.mode.split(':')[1] : 'Διαγώνισμα')}${e.mins ? ` (${e.mins}′)` : ''}: <b>${e.pts}/${e.max}</b></li>`).join('');
   const total = CATS.reduce((s, c) => s + S.cat[c].seen, 0);
   view(`<div class="top"><button class="ghost" onclick="home()">←</button><h2>Πρόοδος</h2></div>
-    <div class="stats"><div><b>${total}</b><small>ερωτήσεις</small></div><div><b>${dayStreak()}🔥</b><small>σερί</small></div><div><b>${Object.keys(S.days).length}</b><small>μέρες</small></div></div>
+    <div class="stats"><div><b>${total}</b><small>ερωτήσεις</small></div><div><b>${weekDays()}/${WEEK_GOAL}</b><small>μέρες αυτή την εβδομάδα</small></div><div><b>${Object.keys(S.days).length}</b><small>μέρες συνολικά</small></div></div>
     ${ex ? `<h3>Διαγωνίσματα</h3><ul>${ex}</ul>` : ''}${S.dxRes.length ? `<details class="card"><summary><b>🗺️ Χάρτης από τα διαγνωστικά</b></summary>${dxMap()}</details>` : ''}<h3>Κατηγορίες <small class="muted">(πάτα για εξάσκηση)</small></h3>${rows}
     <p class="muted small">Μη συγχρονισμένα: ${S.queue.length}${CONFIG.SHEET_URL ? '' : ' (δεν έχει οριστεί Sheet)'} · Τελευταίος συγχρονισμός: ${S.lastSync ? new Date(S.lastSync).toLocaleString('el-GR') : 'ποτέ'}${S.syncErr ? ` · <b style="color:var(--no)">Σφάλμα: ${S.syncErr.replace(/</g, '&lt;')}</b>` : ''}</p>
     ${CONFIG.SHEET_URL && S.queue.length ? '<button class="ghost wide" onclick="sync(true)">🔄 Συγχρονισμός τώρα</button>' : ''}
-    <button class="ghost wide" onclick="sylMenu()">📚 Πού είμαστε στο σχολείο (${S.syl != null ? SYL[S.syl].label : '—'})</button>
-    <button class="ghost wide" onclick="backup()">💾 Αντίγραφο ασφαλείας</button>`);
+    <button class="ghost wide" onclick="profile()">⚙️ Ρυθμίσεις και χρήστες</button>`);
 }
 function backup() { const b = new Blob([JSON.stringify(S)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'protypo-backup-' + today() + '.json'; a.click(); }
 
@@ -332,11 +339,14 @@ function pastMenu() {
 function home() {
   sync();
   const due = dueReviews().length, done = S.days[today()] || 0;
-  if (!S.name) return view(`<div class="center"><div class="emoji">🎓</div><h2>Καλώς ήρθες!</h2><p>Πώς σε λένε;</p><input id="nm" placeholder="Όνομα" autocomplete="off"><button class="primary wide" onclick="S.name=$('#nm').value.trim()||'Πρωταθλητή';save();home()">Πάμε!</button></div>`);
+  if (!S.name) return S.introDone ? nameScreen() : intro(0);
   if (S.syl == null) return sylMenu(true);
   const sylNudge = today() < ALL_OPEN_FROM && S.syl < SYL.length - 1 && addDays(S.sylAsked || today(), 14) <= today();
   const days = Math.max(0, Math.ceil((new Date(CONFIG.EXAM_DATE) - new Date()) / 864e5));
   const tile = (what, fn, icon, label, badge = '') => `<button class="tile${what && locked(what) ? ' dim' : ''}" onclick="${what ? gate(what, fn) : fn}"><span>${icon}</span>${label}${what && locked(what) ? '<em class="lock">🔒</em>' : badge}</button>`;
+  // Τα δύο μαθήματα, ισότιμα: πόσες ενότητες είναι ανοιχτές και μέσο επίπεδο
+  const subj = (cls, fn, icon, label, cats) => { const op = cats.filter(catOpen), lv = op.reduce((s, c) => s + S.cat[c].lv, 0) / (op.length || 1), pct = Math.round((lv - 1) / 2 * 100), lk = locked('practice');
+    return `<button class="subj ${cls}${lk ? ' dim' : ''}" onclick="${gate('practice', fn)}"><span class="si">${icon}</span><b>${label}</b><small>${op.length < cats.length ? `${op.length} από ${cats.length} ενότητες` : `${cats.length} ενότητες`}</small><div class="pbar"><i style="width:${Math.max(4, pct)}%"></i></div>${lk ? '<em class="lock">🔒</em>' : ''}</button>`; };
   let hero;
   if (!dxAll()) {
     const k = dxNext();
@@ -344,18 +354,66 @@ function home() {
       ? `<div class="hero done"><span>✅</span><div><b>Μπράβο για σήμερα!</b><small>Το Διαγνωστικό ${k} ανοίγει αύριο. Μπορείς να ρίξεις μια ματιά στη Θεωρία.</small></div></div>`
       : `<button class="hero" onclick="dxIntro(${k})"><span>🧭</span><div><b>Διαγνωστικό ${k} από 3</b><small>Μαθηματικά + Γλώσσα · ${CONFIG.DIAG_MINUTES}′ · δεν είναι βαθμός</small></div></button>`;
   } else hero = `<button class="hero" onclick="start('daily')"><span>🎯</span><div><b>Σημερινή προπόνηση</b><small>${done ? `Σήμερα: ${done} ερωτήσεις ✓ — άλλη μία;` : 'Μαθηματικά + Γλώσσα · ~25 λεπτά'}</small></div></button>`;
-  view(`<div class="hello"><h1>Γεια σου, ${esc(S.name)}! 👋</h1><p class="muted">${days} μέρες μέχρι τις εξετάσεις · σερί ${dayStreak()} 🔥</p></div>
+  view(`<div class="hello"><div><h1>Γεια σου, ${esc(voc(S.name))}! 👋</h1><p class="muted">⏳ ${days} μέρες ως τις εξετάσεις</p></div><button class="me" onclick="profile()" title="Χρήστης και ρυθμίσεις">${esc(S.name[0].toUpperCase())}</button></div>
+    <div class="week"><span>Αυτή την εβδομάδα</span><span class="dots">${weekDots()}</span><small class="muted">${weekDays()}/${WEEK_GOAL} μέρες</small></div>
     ${hero}
     ${sylNudge ? `<button class="item" onclick="sylMenu()"><div><b>📚 Προχωρήσατε στο σχολείο;</b><br><small class="muted">Τώρα: ${SYL[S.syl].label}. Πάτα για να ανοίξουν νέες ενότητες.</small></div><span>→</span></button>` : ''}
+    <div class="subjs">${subj('m', 'mathMenu()', '🔢', 'Μαθηματικά', MCATS)}${subj('l', 'langMenu()', '📚', 'Γλώσσα', LCATS)}</div>
     <div class="grid">
-      ${tile('practice', "start('review')", '🔁', 'Λάθη', due ? `<em>${due}</em>` : '')}
       ${tile('', 'theoryList()', '📖', 'Θεωρία')}
+      ${tile('practice', "start('review')", '🔁', 'Λάθη', due ? `<em>${due}</em>` : '')}
       ${tile('exam', 'examMenu()', '📝', 'Διαγώνισμα')}
       ${tile('real', 'pastMenu()', '📜', 'Πραγματικά θέματα')}
-      ${tile('', 'progress()', '📊', 'Πρόοδος')}
-      ${tile('practice', 'langMenu()', '📚', 'Γλώσσα')}
     </div>
+    <button class="item" onclick="progress()"><div><b>📊 Πρόοδος</b><br><small class="muted">${CATS.reduce((s, c) => s + S.cat[c].seen, 0)} ερωτήσεις · ${Object.keys(S.days).length} μέρες προπόνησης</small></div><span>→</span></button>
     ${pathHTML()}`);
+}
+// Κλητική για τον χαιρετισμό: Νίκος → Νίκο, Γιάννης → Γιάννη, Θανάσης → Θανάση, Λουκάς → Λουκά.
+const voc = n => n.replace(/([^\s])(ος|ης|ας|ής|άς|ός)$/u, (m, a, e) => a + e.slice(0, -1));
+// ---------- Εισαγωγή (μόνο την πρώτη φορά, ξανά από τις Ρυθμίσεις) ----------
+const INTRO = [
+  ['🎓', 'Καλώς ήρθες!', `Εδώ προετοιμάζεσαι για τις εξετάσεις των <b>Πρότυπων Γυμνασίων</b> (τέλη Απριλίου).<div class="exam"><div><b>20</b><small>Γλώσσα</small></div><div><b>20</b><small>Μαθηματικά</small></div><div><b>2½ ώρες</b><small>όλα μαζί</small></div></div>Όλες οι ερωτήσεις είναι <b>πολλαπλής επιλογής</b>: διαλέγεις τη σωστή από 4 ή 5 απαντήσεις.`],
+  ['🧗', 'Πώς θα προχωράμε', `<ol class="steps"><li><b>3 διαγνωστικά τεστ</b>, ένα τη μέρα. Δεν είναι βαθμός· δείχνουν από πού ξεκινάμε.</li><li><b>Λίγο κάθε μέρα</b>, 20–30 λεπτά. Αν χάσεις μια μέρα, δεν πειράζει.</li><li>Σιγά σιγά ανοίγουν <b>διαγωνίσματα</b> και <b>θέματα από τις εξετάσεις</b>.</li></ol>`],
+  ['💡', 'Μικρά μυστικά', `<ul class="tips"><li><span>📖</span>Κόλλησες; Πάτα το βιβλιαράκι για να δεις τη θεωρία.</li><li><span>🤔</span>Δεν είσαι σίγουρος; Πάτα «μαντεύω». Δεν χάνεις τίποτα.</li><li><span>🔁</span>Τα λάθη ξανάρχονται σε λίγες μέρες, μέχρι να τα κατακτήσεις.</li><li><span>✏️</span>Χαρτί και μολύβι πάντα δίπλα σου.</li></ul>`]
+];
+function intro(i, again) {
+  const [ic, t, body] = INTRO[i], last = i === INTRO.length - 1, end = again ? 'profile()' : 'S.introDone=1;save();home()';
+  view(`<div class="intro"><div class="emoji">${ic}</div><h2>${t}</h2><div class="ib">${body}</div>
+    <div class="dots big">${INTRO.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
+    <button class="primary wide" onclick="${last ? end : `intro(${i + 1},${!!again})`}">${last ? (again ? 'Κλείσιμο' : 'Ξεκινάμε!') : 'Επόμενο →'}</button>
+    ${last ? '' : `<button class="link" onclick="${end}">Παράλειψη</button>`}</div>`);
+}
+function nameScreen() {
+  view(`<div class="center"><div class="emoji">👋</div><h2>Πώς σε λένε;</h2><input id="nm" placeholder="Όνομα" autocomplete="off" onkeydown="if(event.key==='Enter')this.nextElementSibling.click()"><button class="primary wide" onclick="S.name=$('#nm').value.trim()||'Πρωταθλητή';save();home()">Πάμε!</button>${P.list.length ? '<button class="link" onclick="profile()">Είσαι ήδη χρήστης; Διάλεξε το όνομά σου</button>' : ''}</div>`);
+}
+// ---------- Χρήστες και ρυθμίσεις ----------
+function profile() {
+  const others = P.list.filter(u => u.id !== P.cur);
+  view(`<div class="top"><button class="ghost" onclick="home()">←</button><h2>⚙️ Ρυθμίσεις</h2></div>
+    <h3>Χρήστης</h3>
+    <div class="card"><b>${esc(S.name || '—')}</b>${S.test ? ' <small class="muted">· δοκιμή</small>' : ''}
+      <div class="rowin"><input id="nm" value="${esc(S.name || '')}" placeholder="Όνομα"><button class="ghost" onclick="S.name=$('#nm').value.trim()||S.name;save();toast('Αποθηκεύτηκε');profile()">Αλλαγή</button></div>
+      <label class="chk"><input type="checkbox" ${S.test ? 'checked' : ''} onchange="S.test=this.checked;save()"><span>Δοκιμαστικός χρήστης (π.χ. γονιός): οι απαντήσεις του <b>δεν</b> στέλνονται στο Sheet</span></label></div>
+    ${others.map(u => `<button class="item" onclick="switchUser('${u.id}')"><div><b>${esc(u.name)}</b><br><small class="muted">Μπες ως ${esc(u.name)}</small></div><span>→</span></button>`).join('')}
+    <button class="item" onclick="switchUser()"><div><b>＋ Νέος χρήστης</b><br><small class="muted">Ξεχωριστή πρόοδος, ξεκινά από την αρχή</small></div><span>→</span></button>
+    <h3>Εφαρμογή</h3>
+    <button class="item" onclick="sylMenu()"><div><b>📚 Πού είμαστε στο σχολείο</b><br><small class="muted">${S.syl != null ? SYL[S.syl].label : '—'}</small></div><span>→</span></button>
+    <button class="item" onclick="intro(0,1)"><div><b>💡 Πώς δουλεύει η εφαρμογή</b></div><span>→</span></button>
+    <button class="item" onclick="backup()"><div><b>💾 Αντίγραφο ασφαλείας</b><br><small class="muted">Κατεβάζει την πρόοδο σε αρχείο</small></div><span>→</span></button>`);
+}
+function switchUser(id) {
+  save();
+  if (!id) { id = 'p' + Date.now().toString(36); localStorage.setItem(skey(id), JSON.stringify(fresh())); }
+  P.cur = id; localStorage.setItem(PKEY, JSON.stringify(P)); location.reload();
+}
+function mathMenu() {
+  const row = c => catOpen(c)
+    ? `<button class="item" onclick="start('cat:${c}')"><div><b>${NAME(c)}</b><br><small class="muted">8 ερωτήσεις${S.cat[c].seen ? ' · ' + Math.round(acc(c) * 100) + '% σωστά' : ''}</small></div><span>${'★'.repeat(S.cat[c].lv)}</span></button>`
+    : `<button class="item dim" onclick="sylMenu()"><div><b>${NAME(c)}</b><br><small class="muted">🔒 όταν φτάσετε στο κεφ. ${sylOf(c).ch} στο σχολείο</small></div><span>🔒</span></button>`;
+  const order = [...SYL.flatMap(x => x.cats), ...MCATS.filter(c => !SYL.some(x => x.cats.includes(c)))].filter(c => MCATS.includes(c));
+  view(`<div class="top"><button class="ghost" onclick="home()">←</button><h2>🔢 Μαθηματικά</h2></div>
+    <p class="muted">Διάλεξε ενότητα για εξάσκηση. Οι ★ δείχνουν το επίπεδό σου: ανεβαίνει με 3 σωστές στη σειρά.</p>
+    ${order.filter(catOpen).map(row).join('')}${order.filter(c => !catOpen(c)).map(row).join('')}`);
 }
 // Η πορεία σε βήματα: το παιδί βλέπει πού βρίσκεται και τι ανοίγει μετά.
 function pathHTML() {
@@ -380,7 +438,7 @@ function dxIntro(k) {
 
 function langMenu() {
   view(`<div class="top"><button class="ghost" onclick="home()">←</button><h2>📚 Γλώσσα</h2></div>
-    <button class="hero" onclick="start('text')"><span>📖</span><div><b>Ένα κείμενο</b><small>διάβασμα + 5–6 ερωτήσεις · ~10 λεπτά</small></div></button>
+    <button class="hero l" onclick="start('text')"><span>📖</span><div><b>Ένα κείμενο</b><small>διάβασμα + 5–6 ερωτήσεις · ~10 λεπτά</small></div></button>
     ${LCATS.filter(c => c !== 'gl_katanoisi').map(c => `<button class="item" onclick="start('cat:${c}')"><div><b>${NAME(c)}</b><br><small class="muted">8 ερωτήσεις</small></div><span>${'★'.repeat(S.cat[c].lv)}</span></button>`).join('')}`);
 }
 function examMenu() {
