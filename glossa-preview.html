@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Γλώσσα · Δοκιμή</title>
+<link rel="stylesheet" href="style.css">
+<style>
+.passage{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:8px 0 12px;max-height:45vh;overflow:auto;font-size:.95rem}
+.passage h4{margin-bottom:.2em}.passage p{white-space:pre-line;margin:.5em 0}
+.passage.poster{text-align:center;border:2px dashed var(--ok)}
+.skill{font-size:.8rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<!-- Σελίδα ΔΟΚΙΜΗΣ της ενότητας Γλώσσας (δεν συνδέεται ακόμα με την κύρια εφαρμογή ούτε στέλνει στο Sheet). -->
+<main id="app"></main>
+<script src="js/glossa.js"></script>
+<script>
+const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const L = 'ΑΒΓΔΕ'; let R;
+function view(h) { $('#app').innerHTML = h; scrollTo(0, 0); }
+function home() {
+  view(`<h2>📚 Γλώσσα · δοκιμή</h2><p class="muted">Προσχέδιο. Διάλεξε κείμενο ή κατηγορία.</p>
+  <h3>Κείμενα</h3>${GLW.TEXTS.map(t => `<button class="item" onclick="run(GLW.text('${t.id}'))"><div><b>${esc(t.title)}</b><br><small class="muted">${esc(t.kind)} · ${t.qs.length} ερωτήσεις</small></div><span>→</span></button>`).join('')}
+  <h3>Γραμματική & λεξιλόγιο</h3>${GLW.cats.filter(c => c !== 'gl_katanoisi').map(c => `<button class="item" onclick="run([1,1,2,2,2,3,3,3].map(l=>GLW.gen('${c}',l)))">${GLW.G[c].name}<span>→</span></button>`).join('')}
+  <h3>Θεωρία</h3>${GLW.cats.map(c => `<button class="item" onclick="theory('${c}')">📖 ${GLW.THEORY[c].t}<span>→</span></button>`).join('')}`);
+}
+function theory(c) { const t = GLW.THEORY[c]; view(`<h2>📖 ${t.t}</h2><div class="card"><h4>Τι είναι</h4><p>${t.what}</p></div><div class="card"><h4>Πώς το λύνω</h4><ol>${t.how.map(h => `<li>${h}</li>`).join('')}</ol></div><div class="card"><h4>Παράδειγμα</h4><p>${t.ex}</p></div><div class="card warn"><h4>⚠️ Παγίδα</h4><p>${t.trap}</p></div><button class="primary wide" onclick="home()">← Πίσω</button>`); }
+function passageHTML(p) { return `<details class="passage ${p.kind.includes('Πολυτροπικό') ? 'poster' : ''}" open><summary><b>${esc(p.title)}</b> <small class="muted">· ${esc(p.kind)}</small></summary>${p.body.map(x => `<p>${esc(x)}</p>`).join('')}</details>`; }
+function run(qs) { R = { qs, i: 0, ok: 0 }; show(); }
+function show() {
+  const q = R.qs[R.i];
+  view(`<div class="top"><button class="ghost" onclick="home()">✕</button><div class="bar"><i style="width:${R.i / R.qs.length * 100}%"></i></div><span class="muted">${R.i + 1}/${R.qs.length}</span></div>
+  <div class="tag">${esc(GLW.G[q.cat].name)} · ${'★'.repeat(q.level)}${q.skill ? ' · ' + esc(q.skill) : ''}</div>
+  ${q.passage ? passageHTML(q.passage) : ''}<div class="q">${esc(q.q)}</div>
+  <div class="opts">${q.options.map((o, k) => `<button class="opt" id="o${k}" onclick="ans(${k})"><b>${L[k]}</b> ${esc(o)}</button>`).join('')}</div><div id="fb"></div>`);
+}
+function ans(k) {
+  if (R.done) return; R.done = true; const q = R.qs[R.i], ok = k === q.answer; if (ok) R.ok++;
+  $('#o' + q.answer).classList.add('right'); if (!ok) $('#o' + k).classList.add('wrong');
+  $('#fb').innerHTML = `<div class="sol ${ok ? 'ok' : 'no'}"><b>${ok ? 'Σωστά! 💪' : 'Όχι ακόμα — δες γιατί:'}</b><p>${esc(q.solution)}</p></div><div class="row"><button class="primary" onclick="nx()">Επόμενη →</button></div>`;
+  $('#fb').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function nx() { R.done = false; R.i++; if (R.i >= R.qs.length) return view(`<div class="center"><div class="emoji">${R.ok / R.qs.length >= .8 ? '🏆' : '💪'}</div><h2>${R.ok}/${R.qs.length} σωστές</h2></div><button class="primary wide" onclick="home()">Τέλος</button>`); show(); }
+home();
+</script>
+</body>
+</html>
