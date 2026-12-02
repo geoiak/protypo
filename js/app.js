@@ -284,8 +284,9 @@ function showTheory(c, inFlow) { S.theorySeen[c] = true; save(); view(`<div clas
 function openTheory(c) {
   S.theoryOpens[c] = (S.theoryOpens[c] || 0) + 1; S.theorySeen[c] = true;
   S.queue.push({ ts: new Date().toISOString(), mode: 'theory', id: '', cat: NAME(c), level: '', ok: '', secs: '', source: 'ΘΕΩΡΙΑ', question: '' }); save();
-  const back = R ? `<button class="primary wide" onclick="next()">Συνέχεια →</button>` : `<button class="primary wide" onclick="start('cat:${c}')">Εξάσκηση σε αυτό 🎯</button><button class="ghost wide" onclick="theoryList()">← Θεωρία</button>`;
-  view(theoryHTML(c) + back);
+  const top = `<div class="top"><button class="ghost" onclick="${R ? 'next()' : 'theoryList()'}">← ${R ? 'Πίσω' : 'Θεωρία'}</button></div>`;
+  const back = R ? `<button class="primary wide" onclick="next()">Συνέχεια →</button>` : `<button class="primary wide" onclick="start('cat:${c}')">Εξάσκηση σε αυτό 🎯</button>`;
+  view(top + theoryHTML(c) + back);
 }
 function popTheory(c) { // θεωρία σε αναδυόμενο παράθυρο, χωρίς να φύγει από την ερώτηση
   S.theoryOpens[c] = (S.theoryOpens[c] || 0) + 1; S.theorySeen[c] = true;
@@ -395,5 +396,10 @@ function examMenu() {
 // ---------- UI ----------
 function view(html) { closeTheory(); $("#app").innerHTML = html; window.scrollTo(0, 0); }
 function toast(t) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2600); }
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  // Όταν ανεβαίνει νέα έκδοση, η σελίδα ξαναφορτώνει μόνη της μία φορά για να μη μένουν παλιά αρχεία.
+  const hadSW = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadSW && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
+}
 home();
