@@ -2,6 +2,8 @@
 // Στήσιμο: Sheet → Επεκτάσεις → Apps Script → επικόλληση → Ανάπτυξη → Νέα ανάπτυξη →
 //   Τύπος: Εφαρμογή ιστού · Εκτέλεση ως: Εγώ · Πρόσβαση: Οποιοσδήποτε → αντιγραφή URL (/exec) στο js/config.js
 const SECRET = 'change-me'; // ίδιο με CONFIG.KEY
+// Ονόματα που ΔΕΝ μετράνε στη Σύνοψη/Ανάλυση (δοκιμές του γονιού). Οι γραμμές τους μένουν στην Answers.
+const IGNORE = ['Γιώργος'];
 
 // Η εφαρμογή διαβάζει την απάντηση: «ok» = γράφτηκε, οτιδήποτε άλλο = ξαναδοκιμάζει αργότερα.
 function doGet() { return ContentService.createTextOutput('protypo: το web app λειτουργεί'); }
@@ -37,22 +39,23 @@ function write_(data) {
 
 // Καρτέλα «Σύνοψη» με τύπους: ποσοστό ανά κατηγορία και δραστηριότητα ανά μέρα.
 // Ξαναφτιάχνεται μία φορά όταν αλλάζει το SUMMARY_V (π.χ. για νέους τύπους διαγωνισμάτων).
-const SUMMARY_V = 'v2';
+const SUMMARY_V = 'v3';
 function ensureSummary_(ss) {
   let s = ss.getSheetByName('Σύνοψη');
   if (s && s.getRange('Z1').getValue() === SUMMARY_V) return;
   if (s) ss.deleteSheet(s);
   s = ss.insertSheet('Σύνοψη', 1);
   s.getRange('Z1').setValue(SUMMARY_V).setFontColor('#ffffff');
-  const notScore = "C <> 'theory' and I <> 'ΒΑΘΜΟΣ'";
+  const who = IGNORE.map(n => " and K <> '" + n + "'").join('');
+  const notScore = "C <> 'theory' and I <> 'ΒΑΘΜΟΣ'" + who;
   s.getRange('A1').setValue('Ανά κατηγορία (όλες οι απαντήσεις)').setFontWeight('bold');
   s.getRange('A2').setFormula("=QUERY(Answers!A:K,\"select E, count(G), avg(G), avg(H) where " + notScore + " and E <> '' group by E label count(G) 'Ερωτήσεις', avg(G) 'Ποσοστό σωστών', avg(H) 'Δευτ./ερώτηση'\",1)");
   s.getRange('F1').setValue('Ανά ημέρα').setFontWeight('bold');
   s.getRange('F2').setFormula("=QUERY(Answers!A:K,\"select B, count(G), sum(G) where " + notScore + " and E <> '' group by B order by B desc label count(G) 'Ερωτήσεις', sum(G) 'Σωστές'\",1)");
   s.getRange('J1').setValue('Διαγωνίσματα & διαγνωστικά').setFontWeight('bold');
-  s.getRange('J2').setFormula("=QUERY(Answers!A:K,\"select B, C, J where I = 'ΒΑΘΜΟΣ' order by A desc label J 'Βαθμός'\",1)");
+  s.getRange('J2').setFormula("=QUERY(Answers!A:K,\"select B, C, J where I = 'ΒΑΘΜΟΣ'" + who + " order by A desc label J 'Βαθμός'\",1)");
   s.getRange('N1').setValue('Ανοίγματα θεωρίας').setFontWeight('bold');
-  s.getRange('N2').setFormula("=QUERY(Answers!A:K,\"select E, count(A) where C = 'theory' group by E order by count(A) desc label count(A) 'Φορές'\",1)");
+  s.getRange('N2').setFormula("=QUERY(Answers!A:K,\"select E, count(A) where C = 'theory'" + who + " group by E order by count(A) desc label count(A) 'Φορές'\",1)");
   s.getRange('C:C').setNumberFormat('0%');
 }
 
@@ -74,7 +77,7 @@ function buildAnalysis_(ss) {
   const ans = [], scores = [], theory = {}, events = [];
   src.getRange(2, 1, last - 1, 14).getValues().forEach(r => {
     const t = r[0], mode = String(r[2]), cat = String(r[4]), srcTag = r[8];
-    if (!(t instanceof Date)) return;
+    if (!(t instanceof Date) || IGNORE.includes(String(r[10]).trim())) return;
     if (srcTag === 'ΒΑΘΜΟΣ') scores.push({ t, mode: mode.replace(/-score$/, ''), pts: +r[6], max: +r[7], info: String(r[9]) });
     else if (mode === 'theory') { theory[cat] = (theory[cat] || 0) + 1; events.push({ t, theory: cat }); }
     else if (cat) ans.push({ t, mode, cat, lvl: +r[5] || 0, ok: +r[6] ? 1 : 0, secs: +r[7] || 0, guess: +r[11] ? 1 : 0, why: String(r[12] || ''), text: String(r[13] || '') }); if (cat && srcTag !== 'ΒΑΘΜΟΣ' && mode !== 'theory') events.push(ans[ans.length - 1]);

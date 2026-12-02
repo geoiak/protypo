@@ -167,6 +167,15 @@ function lockReason(what) {
   return '';
 }
 const locked = what => !!lockReason(what);
+// Σύντομη εκδοχή για τα πλακίδια της αρχικής
+function lockShort(what) {
+  if (!dxAll()) return 'μετά τα διαγνωστικά';
+  const r = lockReason(what), pd = Object.keys(S.pdays).length;
+  if (!r) return '';
+  if (what === 'exam') { const k = PRACTICE_DAYS_FOR_EXAM - pd; return `σε ${k} ${k === 1 ? 'μέρα' : 'μέρες'} προπόνησης`; }
+  if (/πρώτο διαγώνισμα/.test(r)) return 'μετά το 1ο διαγώνισμα';
+  const m = r.match(/όταν (\d+).*τώρα (\d+)/); return m ? `${m[1]} ενότητες ★★ (έχεις ${m[2]})` : '';
+}
 function gate(what, fn) { const r = lockReason(what); return r ? `toast('🔒 ${r.replace(/'/g, '')}')` : fn; }
 
 // ---------- Ροή ----------
@@ -343,10 +352,10 @@ function home() {
   if (S.syl == null) return sylMenu(true);
   const sylNudge = today() < ALL_OPEN_FROM && S.syl < SYL.length - 1 && addDays(S.sylAsked || today(), 14) <= today();
   const days = Math.max(0, Math.ceil((new Date(CONFIG.EXAM_DATE) - new Date()) / 864e5));
-  const tile = (what, fn, icon, label, badge = '') => `<button class="tile${what && locked(what) ? ' dim' : ''}" onclick="${what ? gate(what, fn) : fn}"><span>${icon}</span>${label}${what && locked(what) ? '<em class="lock">🔒</em>' : badge}</button>`;
+  const tile = (what, fn, icon, label, badge = '') => { const lk = what && locked(what); return `<button class="tile${lk ? ' dim' : ''}" onclick="${what ? gate(what, fn) : fn}"><span>${icon}</span><div>${label}${lk ? `<small>🔒 ${lockShort(what)}</small>` : ''}</div>${lk ? '' : badge}</button>`; };
   // Τα δύο μαθήματα, ισότιμα: πόσες ενότητες είναι ανοιχτές και μέσο επίπεδο
   const subj = (cls, fn, icon, label, cats) => { const op = cats.filter(catOpen), lv = op.reduce((s, c) => s + S.cat[c].lv, 0) / (op.length || 1), pct = Math.round((lv - 1) / 2 * 100), lk = locked('practice');
-    return `<button class="subj ${cls}${lk ? ' dim' : ''}" onclick="${gate('practice', fn)}"><span class="si">${icon}</span><b>${label}</b><small>${op.length < cats.length ? `${op.length} από ${cats.length} ενότητες` : `${cats.length} ενότητες`}</small><div class="pbar"><i style="width:${Math.max(4, pct)}%"></i></div>${lk ? '<em class="lock">🔒</em>' : ''}</button>`; };
+    return `<button class="subj ${cls}${lk ? ' dim' : ''}" onclick="${gate('practice', fn)}"><span class="si">${icon}</span><b>${label}</b><small>${lk ? '🔒 μετά τα διαγνωστικά' : ''}${lk ? '' : op.length < cats.length ? `${op.length} από ${cats.length} ενότητες` : `${cats.length} ενότητες`}</small><div class="pbar"><i style="width:${Math.max(4, pct)}%"></i></div></button>`; };
   let hero;
   if (!dxAll()) {
     const k = dxNext();

@@ -71,3 +71,4 @@ input{font:inherit;width:100%;padding:14px;border-radius:12px;border:1px solid v
 .rowin{display:flex;gap:8px;align-items:center}.rowin input{margin-top:8px}.rowin .ghost{margin-top:8px;white-space:nowrap}
 .chk{display:flex;gap:10px;align-items:flex-start;margin-top:12px;font-size:.9rem;color:var(--muted)}.chk input{width:auto;margin:3px 0 0}
 .tile{padding-right:26px}
+.tile small{display:block;font-size:.72rem;color:var(--muted);line-height:1.25;margin-top:2px}.tile.dim{opacity:.75}.tile.dim span{filter:grayscale(1);opacity:.6}.subj.dim{opacity:.75}.subj.dim .si{filter:grayscale(1);opacity:.6}
