@@ -11,12 +11,12 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 
 // ---------- Κατάσταση ----------
 const KEY = 'protypo.v1';
-function fresh() { const cat = {}; CATS.forEach(c => cat[c] = { lv: 1, streak: 0, miss: 0, seen: 0, ok: 0, secs: 0 }); return { cat, review: [], days: {}, theorySeen: {}, theoryOpens: {}, exams: [], queue: [], realSeen: {}, textSeen: {}, name: '', dx: {}, dxRes: [], pdays: {} }; }
+function fresh() { const cat = {}; CATS.forEach(c => cat[c] = { lv: 1, streak: 0, miss: 0, seen: 0, ok: 0, secs: 0 }); return { cat, review: [], days: {}, theorySeen: {}, theoryOpens: {}, exams: [], queue: [], realSeen: {}, textSeen: {}, name: '', dx: {}, dxRes: [], pdays: {}, tests: [] }; }
 // Χρήστες (προφίλ) στην ίδια συσκευή: ο πρώτος κρατά το παλιό κλειδί, οι υπόλοιποι KEY.<id>.
 const PKEY = 'protypo.profiles', skey = id => id === 'p1' ? KEY : KEY + '.' + id;
 let P; try { P = JSON.parse(localStorage.getItem(PKEY)); } catch { } P = P || { cur: 'p1', list: [] };
 let S; try { S = JSON.parse(localStorage.getItem(skey(P.cur))) || fresh(); } catch { S = fresh(); }
-CATS.forEach(c => S.cat[c] = S.cat[c] || { lv: 1, streak: 0, miss: 0, seen: 0, ok: 0, secs: 0 }); S.textSeen = S.textSeen || {}; S.dx = S.dx || {}; S.dxRes = S.dxRes || []; S.pdays = S.pdays || {};
+CATS.forEach(c => S.cat[c] = S.cat[c] || { lv: 1, streak: 0, miss: 0, seen: 0, ok: 0, secs: 0 }); S.textSeen = S.textSeen || {}; S.dx = S.dx || {}; S.dxRes = S.dxRes || []; S.pdays = S.pdays || {}; S.tests = S.tests || [];
 const save = () => { try { localStorage.setItem(skey(P.cur), JSON.stringify(S)); const u = P.list.find(x => x.id === P.cur); if (S.name && !u) P.list.push({ id: P.cur, name: S.name }); else if (u) u.name = S.name || u.name; localStorage.setItem(PKEY, JSON.stringify(P)); } catch { } };
 
 // ---------- Συγχρονισμός με Google Sheet ----------
@@ -26,7 +26,7 @@ async function sync(manual) {
   const rows = S.queue.slice(0, 200);
   try {
     // Χωρίς no-cors: το Apps Script επιστρέφει κείμενο που μπορούμε να διαβάσουμε («ok» ή μήνυμα λάθους)
-    const r = await fetch(CONFIG.SHEET_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: CONFIG.KEY, student: S.name || '', rows }) });
+    const r = await fetch(CONFIG.SHEET_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: CONFIG.KEY, student: S.name || '', rows, levels: levelsNow() }) });
     const txt = (await r.text()).trim();
     if (txt === 'ok') { S.queue = S.queue.slice(rows.length); S.lastSync = new Date().toISOString(); S.syncErr = ''; }
     else S.syncErr = txt.slice(0, 80) || ('HTTP ' + r.status);
@@ -35,6 +35,9 @@ async function sync(manual) {
   if (manual) progress();
 }
 window.addEventListener('online', () => sync());
+// Τρέχον επίπεδο (★) και στατιστικά κάθε κατηγορίας, για την καρτέλα «Επίπεδο» του Sheet
+const catLabel = c => (isL(c) ? 'Γλώσσα · ' : '') + NAME(c);
+const levelsNow = () => Object.fromEntries(CATS.map(c => [catLabel(c), { lv: S.cat[c].lv, seen: S.cat[c].seen, ok: S.cat[c].ok, open: catOpen(c) ? 1 : 0 }]));
 
 // ---------- Βοηθητικά ----------
 // Μέρες προπόνησης αυτή την εβδομάδα (Δευτέρα–Κυριακή), με στόχο 5: χωρίς τιμωρητικό σερί.
@@ -199,13 +202,13 @@ function start(mode) {
   else if (mode === 'cat:gl_katanoisi') qs = nextText();
   else if (mode.startsWith('cat:')) { const c = mode.slice(4); qs = Array.from({ length: 8 }, () => genQ(c, S.cat[c].lv)); }
   const isExam = mode.startsWith('exam'), isPast = mode.startsWith('past'), mins = isExam ? min : isPast ? pastMinutes() : isDx(mode) ? CONFIG.DIAG_MINUTES : 0;
-  R = { mode, qs, i: 0, results: [], t0: Date.now(), qStart: Date.now(), answered: false, deferFeedback: isExam || isPast || isDx(mode) || mode === 'diag', stage: isExam ? st : null, mins, endAt: mins ? Date.now() + mins * 60000 : 0 };
+  R = { sid: Date.now().toString(36), mode, qs, i: 0, results: [], t0: Date.now(), qStart: Date.now(), answered: false, deferFeedback: isExam || isPast || isDx(mode) || mode === 'diag', stage: isExam ? st : null, mins, endAt: mins ? Date.now() + mins * 60000 : 0 };
   showQ();
 }
 function showQ() {
   const q = R.qs[R.i];
   if (!R.deferFeedback && !S.theorySeen[q.cat]) return showTheory(q.cat, true);
-  R.qStart = Date.now(); R.answered = false; R.pick = null; R.guess = false;
+  R.qStart = Date.now(); R.answered = false; R.pick = null; R.guess = false; R.qTh = 0; R.ansAt = 0;
   const L = 'ΑΒΓΔΕ';
   view(`
     <div class="top"><button class="ghost" onclick="quit()">✕</button>
@@ -227,11 +230,11 @@ function tick() {
 }
 // Αιτίες λάθους: δείχνουν στον γονιό αν το θέμα είναι γνώση ή προσοχή
 const WHY = ['😅 Βιάστηκα', '❓ Δεν κατάλαβα την ερώτηση', '📖 Δεν ήξερα πώς λύνεται', '✏️ Λάθος στην πράξη / μπερδεύτηκα'];
-function setWhy(i, el) { if (R.lastRow) { R.lastRow.why = WHY[i].replace(/^\S+ /, ''); save(); } document.querySelectorAll('.why .chip').forEach(b => b.classList.toggle('on', b === el)); }
+function setWhy(i, el) { if (R.lastRow) { R.lastRow.why = WHY[i].replace(/^\S+ /, ''); const x = R.results[R.results.length - 1]; if (x) x.why = R.lastRow.why; save(); } document.querySelectorAll('.why .chip').forEach(b => b.classList.toggle('on', b === el)); }
 function answer(k) {
   if (R.answered) return; R.answered = true;
   const q = R.qs[R.i], ok = k === q.answer, secs = Math.round((Date.now() - R.qStart) / 1000);
-  record(q, ok, secs, k);
+  R.ansAt = Date.now(); record(q, ok, secs, k);
   if (R.deferFeedback) { $('#o' + k).classList.add('picked'); return setTimeout(next, 250); }
   $('#o' + q.answer).classList.add('right'); if (!ok) $('#o' + k).classList.add('wrong');
   $('#fb').innerHTML = `<div class="sol ${ok ? 'ok' : 'no'}"><b>${ok ? pick(['Σωστά! 💪', 'Τέλεια! ✨', 'Μπράβο! 🎯', 'Ακριβώς! 👏']) : 'Όχι ακόμα — δες πώς λύνεται:'}</b><p>${esc(q.solution)}</p></div>
@@ -255,12 +258,19 @@ function record(q, ok, secs, chosen) {
   if (/^Εξετάσεις/.test(q.source || '')) S.realSeen[q.id] = true;
   if (q.passage && q.qid && q.qid.endsWith('-1')) S.textSeen[q.passage.id] = (S.textSeen[q.passage.id] || 0) + 1;
   S.days[today()] = (S.days[today()] || 0) + 1;
-  R.results.push({ q, ok, secs, chosen });
-  S.queue.push({ ts: new Date().toISOString(), mode: R.mode, id: q.id, cat: (isL(q.cat) ? 'Γλώσσα · ' : '') + NAME(q.cat), level: q.level, ok: ok ? 1 : 0, secs, source: q.source || '', question: q.q.slice(0, 120), guess: R.guess ? 1 : '', why: '', text: q.passage ? q.passage.title : '' });
+  R.results.push({ q, ok, secs, chosen, guess: R.guess, th: R.qTh, pos: R.i + 1 });
+  S.queue.push(qRow(q, { ok: ok ? 1 : 0, secs, chosen, guess: R.guess ? 1 : '', th: R.qTh || '' }));
   R.lastRow = S.queue[S.queue.length - 1];
   save();
 }
-function next() { R.i++; if (R.i >= R.qs.length) return finish(); showQ(); }
+// Μία γραμμή για το Sheet με όλη την εικόνα της ερώτησης
+const LET = 'ΑΒΓΔΕ', optTxt = (q, k) => k == null || k < 0 ? '' : LET[k] + ') ' + q.options[k];
+function qRow(q, x) {
+  return { ts: new Date().toISOString(), sid: R.sid, mode: R.mode, pos: R.i + 1, of: R.qs.length, id: q.id || q.qid || '', cat: catLabel(q.cat), level: q.level, source: q.source || '', question: String(q.q).slice(0, 600), text: q.passage ? q.passage.title : '',
+    correct: optTxt(q, q.answer), options: q.options.map((o, k) => LET[k] + ') ' + o).join(' | '), solution: String(q.solution || '').slice(0, 500), elapsed: Math.round((Date.now() - R.t0) / 6000) / 10,
+    ok: x.ok, secs: x.secs, chosen: x.skip ? '' : optTxt(q, x.chosen), guess: x.guess || '', why: '', th: x.th || '', thAfter: '', solSecs: '', skip: x.skip ? 1 : '' };
+}
+function next() { if (R.ansAt && !R.deferFeedback && R.lastRow) { R.lastRow.solSecs = Math.round((Date.now() - R.ansAt) / 1000); save(); } R.ansAt = 0; R.i++; if (R.i >= R.qs.length) return finish(); showQ(); }
 function quit() { if (R && R.results.length && !confirm('Να σταματήσουμε; Ό,τι απάντησες έχει αποθηκευτεί.')) return; if (R && R.results.length) return finish(); R = null; home(); }
 function finish() {
   clearTimeout(R._t);
@@ -268,10 +278,18 @@ function finish() {
   let score = '';
   const scored = R.mode.startsWith('exam') || R.mode.startsWith('past') || R.mode === 'diag' || isDx(R.mode);
   let dxInfo = '';
+  // Ερωτήσεις που έμειναν αναπάντητες (τέλος χρόνου ή διακοπή) σε τεστ/διαγωνίσματα
+  const skipped = scored ? R.qs.slice(n).map((q, j) => { R.i = n + j; S.queue.push(qRow(q, { ok: '', secs: 0, skip: 1 })); return q; }) : [];
+  // Λεπτομέρειες συνεδρίας για τη σελίδα του γονιού (κρατάμε τις τελευταίες 40)
+  S.tests.push({ sid: R.sid, mode: R.mode, date: today(), at: new Date(R.t0).toTimeString().slice(0, 5), mins, n, ok, total: R.qs.length,
+    items: R.results.map(r => ({ c: r.q.cat, l: r.q.level, q: String(r.q.q).slice(0, 300), t: r.q.passage ? r.q.passage.title : '', o: r.q.options, a: r.q.answer, ch: r.chosen, ok: r.ok ? 1 : 0, s: r.secs, g: r.guess ? 1 : 0, th: r.th || 0, w: r.why || '' })),
+    skip: skipped.map(q => ({ c: q.cat, l: q.level, q: String(q.q).slice(0, 300) })) });
+  if (S.tests.length > 40) S.tests = S.tests.slice(-40);
+  save();
   if (scored) {
     const pts = R.results.reduce((s, r) => s + (r.ok ? (r.q.level === 3 ? 3 : 2) : 0), 0), max = R.qs.reduce((s, q) => s + (q.level === 3 ? 3 : 2), 0);
-    S.exams.push({ date: today(), mode: R.mode, pts, max, stage: R.stage, mins: R.mins, answered: n, total: R.qs.length });
-    S.queue.push({ ts: new Date().toISOString(), mode: R.mode + '-score', id: '', cat: '', level: '', ok: pts, secs: max, source: 'ΒΑΘΜΟΣ', question: `${pts}/${max} · ${n}/${R.qs.length} απαντήθηκαν · ${mins}′ από ${R.mins || '—'}′` });
+    S.exams.push({ sid: R.sid, date: today(), mode: R.mode, pts, max, stage: R.stage, mins: R.mins, answered: n, total: R.qs.length });
+    S.queue.push({ ts: new Date().toISOString(), sid: R.sid, mode: R.mode + '-score', id: '', cat: '', level: '', ok: pts, secs: max, source: 'ΒΑΘΜΟΣ', question: `${pts}/${max} · ${n}/${R.qs.length} απαντήθηκαν · ${mins}′ από ${R.mins || '—'}′` });
     score = `<div class="big">${pts}<small>/${max}</small></div><p class="muted">μονάδες (2 ανά ερώτηση Ομάδας Α, 3 ανά Ομάδας Β)${n < R.qs.length ? ` · δεν πρόλαβες ${R.qs.length - n}` : ''}</p>`;
     if (isDx(R.mode)) {
       const k = +R.mode.slice(-1); S.dx[k] = today();
@@ -306,6 +324,7 @@ function openTheory(c) {
   view(top + theoryHTML(c) + back);
 }
 function popTheory(c) { // θεωρία σε αναδυόμενο παράθυρο, χωρίς να φύγει από την ερώτηση
+  if (R) { if (!R.answered) R.qTh = (R.qTh || 0) + 1; else if (R.lastRow) R.lastRow.thAfter = (+R.lastRow.thAfter || 0) + 1; }
   S.theoryOpens[c] = (S.theoryOpens[c] || 0) + 1; S.theorySeen[c] = true;
   S.queue.push({ ts: new Date().toISOString(), mode: 'theory', id: '', cat: NAME(c), level: '', ok: '', secs: '', source: 'ΘΕΩΡΙΑ (κατά την άσκηση)', question: '' }); save();
   closeTheory(); const m = document.createElement('div'); m.id = 'pop'; m.className = 'pop';
@@ -327,7 +346,48 @@ function progress() {
     ${ex ? `<h3>Διαγωνίσματα</h3><ul>${ex}</ul>` : ''}${S.dxRes.length ? `<details class="card"><summary><b>🗺️ Χάρτης από τα διαγνωστικά</b></summary>${dxMap()}</details>` : ''}<h3>Κατηγορίες <small class="muted">(πάτα για εξάσκηση)</small></h3>${rows}
     <p class="muted small">Μη συγχρονισμένα: ${S.queue.length}${CONFIG.SHEET_URL ? '' : ' (δεν έχει οριστεί Sheet)'} · Τελευταίος συγχρονισμός: ${S.lastSync ? new Date(S.lastSync).toLocaleString('el-GR') : 'ποτέ'}${S.syncErr ? ` · <b style="color:var(--no)">Σφάλμα: ${S.syncErr.replace(/</g, '&lt;')}</b>` : ''}</p>
     ${CONFIG.SHEET_URL && S.queue.length ? '<button class="ghost wide" onclick="sync(true)">🔄 Συγχρονισμός τώρα</button>' : ''}
+    <button class="item" onclick="parentView()"><div><b>👨‍👦 Για τον γονιό</b><br><small class="muted">Επίπεδο ανά ενότητα, κάθε ερώτηση κάθε τεστ, λάθη</small></div><span>→</span></button>
     <button class="ghost wide" onclick="profile()">⚙️ Ρυθμίσεις και χρήστες</button>`);
+}
+// ---------- Σελίδα γονιού ----------
+// Εκτίμηση επιπέδου ανά κατηγορία από τα διαγνωστικά (ίδιος κανόνας με το Sheet): το υψηλότερο ★ που βρήκε,
+// ένα σκαλί κάτω αν έχασε πιο εύκολη. Τα σχόλια είναι οδηγός, όχι βαθμός.
+const fmtS = s => s >= 60 ? Math.floor(s / 60) + '′' + String(s % 60).padStart(2, '0') + '″' : s + '″';
+function dxLevel(rs) {
+  if (!rs.length) return null;
+  const L = [1, 2, 3].map(l => { const x = rs.filter(r => r.l === l); return [x.filter(r => r.ok).length, x.length]; });
+  const okL = rs.filter(r => r.ok).map(r => r.l), n = rs.length, k = okL.length;
+  let lv = k ? Math.max(...okL) : 1; const slip = rs.some(r => !r.ok && r.l < lv); if (slip) lv--; lv = Math.max(1, Math.min(3, lv));
+  const top = Math.max(...rs.map(r => r.l));
+  const note = !k ? 'Λάθος σε όλες: ξεκινάμε από την κάρτα θεωρίας και εύκολες ασκήσεις.'
+    : slip ? 'Βρήκε δυσκολότερη αλλά έχασε πιο εύκολη: μάλλον απροσεξία ή τύχη, θέλει επιβεβαίωση.'
+    : k === n && top < 3 ? `Όλες σωστές ως ${'★'.repeat(top)}: να δοκιμαστεί σε δυσκολότερες.`
+    : k === n ? 'Όλες σωστές, και στο επίπεδο εξετάσεων. 💪'
+    : `Σωστό ως ${'★'.repeat(lv)}, δυσκολεύεται στο ${'★'.repeat(Math.min(3, lv + 1))}: εκεί δουλεύουμε.`;
+  return { lv, L, n, k, note: note + (n < 2 ? ' (μόνο 1 ερώτηση, λίγα δεδομένα)' : '') };
+}
+function parentView() {
+  const by = {}; S.dxRes.forEach(r => (by[r.c] = by[r.c] || []).push(r));
+  const lvRow = c => { const x = S.cat[c], d = dxLevel(by[c] || []), a = x.seen ? Math.round(x.ok / x.seen * 100) : null;
+    return `<tr><td><b>${NAME(c)}</b>${d ? `<br><small class="muted">${d.note}</small>` : ''}</td><td>${d ? d.L.map((v, i) => v[1] ? `<span class="lvc ${v[0] === v[1] ? 'g' : v[0] ? 'm' : 'r'}">${'★'.repeat(i + 1)} ${v[0]}/${v[1]}</span>` : '').join(' ') : '<small class="muted">—</small>'}</td><td>${d ? '★'.repeat(d.lv) : '—'}</td><td>${'★'.repeat(x.lv)}${a != null ? `<br><small class="muted">${a}% σε ${x.seen}</small>` : ''}</td></tr>`; };
+  const lvTable = cats => `<div class="tblw"><table class="tbl"><tr><th>Ενότητα</th><th>Διαγνωστικά</th><th>Εκτίμηση</th><th>Τώρα</th></tr>${cats.map(lvRow).join('')}</table></div>`;
+  const EXN = { daily: 'Προπόνηση', review: 'Επανάληψη λαθών', text: 'Κείμενο Γλώσσας', diag: 'Θέματα 2026', exam: 'Διαγώνισμα Μαθ.', 'exam-gl': 'Διαγώνισμα Γλώσσας', 'exam-full': 'Διαγώνισμα Γλ.+Μαθ.' };
+  const mName = m => isDx(m) ? 'Διαγνωστικό ' + m.slice(-1) : EXN[m] || (m.startsWith('cat:') ? 'Εξάσκηση: ' + NAME(m.slice(4)) : m.startsWith('pastL:') ? 'Θέματα Γλώσσας ' + m.slice(6) : m.startsWith('past:') ? 'Θέματα Μαθ. ' + m.slice(5) : m);
+  const qItem = (it, i) => `<div class="pq ${it.ok ? 'ok' : 'no'}"><div class="pqh"><b>${i + 1}. ${it.ok ? '✅' : '❌'}</b> ${esc(NAME(it.c))} ${'★'.repeat(it.l)} · ⏱ ${fmtS(it.s)}${it.g ? ' · 🤔 μάντεψε' : ''}${it.th ? ' · 📖 θεωρία' : ''}${it.w ? ' · ' + esc(it.w) : ''}</div>${it.t ? `<small class="muted">Κείμενο: ${esc(it.t)}</small>` : ''}<p>${esc(it.q)}</p>${it.ok ? `<small>Απάντησε: <b>${esc(optTxt({ options: it.o }, it.ch))}</b></small>` : `<small>Απάντησε: <s>${esc(optTxt({ options: it.o }, it.ch))}</s><br>Σωστό: <b>${esc(optTxt({ options: it.o }, it.a))}</b></small>`}</div>`;
+  const testCard = t => { const ex = S.exams.find(e => e.sid === t.sid), slow = t.items.map((x, i) => [x.s, i + 1]).sort((a, b) => b[0] - a[0]).slice(0, 3).filter(x => x[0] > 0), fastNo = t.items.map((x, i) => [x, i + 1]).filter(([x]) => !x.ok && x.s < 20).map(x => x[1]);
+    return `<details class="card"><summary><b>${mName(t.mode)}</b> · ${t.date} ${t.at} · ${t.ok}/${t.n} σωστές${ex ? ` · ${ex.pts}/${ex.max} μον.` : ''} · ${t.mins}′${t.skip.length ? ` · ${t.skip.length} αναπάντητες` : ''}</summary>
+      <p class="small muted">Πιο αργές: ${slow.map(x => `#${x[1]} (${fmtS(x[0])})`).join(', ') || '—'}${fastNo.length ? ` · Λάθη σε λιγότερο από 20″ (βιασύνη;): ${fastNo.map(x => '#' + x).join(', ')}` : ''}</p>
+      ${t.items.map(qItem).join('')}${t.skip.map((x, j) => `<div class="pq skip"><div class="pqh"><b>${t.n + j + 1}. ⏭</b> ${esc(NAME(x.c))} ${'★'.repeat(x.l)} · δεν απαντήθηκε</div><p>${esc(x.q)}</p></div>`).join('')}</details>`; };
+  // Διαγνωστικά που έγιναν πριν κρατηθούν οι λεπτομέρειες: μόνο ενότητα, επίπεδο, σωστό/λάθος
+  const oldDx = DX.filter(k => S.dx[k] && !S.tests.some(t => t.mode === 'diagnostiko' + k)).map(k => { const rs = S.dxRes.filter(r => r.k === k);
+    return `<details class="card"><summary><b>Διαγνωστικό ${k}</b> · ${S.dx[k]} · ${rs.filter(r => r.ok).length}/${rs.length} σωστές</summary><p class="small muted">Έγινε πριν από την αναλυτική καταγραφή: κρατήθηκαν μόνο ενότητα, επίπεδο και σωστό/λάθος. Οι λανθασμένες ερωτήσεις του είναι στα «Λάθη για επανάληψη» πιο κάτω.</p>${rs.map((r, i) => `<div class="pq ${r.ok ? 'ok' : 'no'}"><div class="pqh"><b>${i + 1}. ${r.ok ? '✅' : '❌'}</b> ${esc(NAME(r.c))} ${'★'.repeat(r.l)}</div></div>`).join('')}</details>`; }).join('');
+  const tests = S.tests.slice().reverse();
+  const rev = S.review.map(r => `<div class="pq no"><div class="pqh">${esc(NAME(r.q.cat))} ${'★'.repeat(r.q.level)} · ξανά στις ${r.due}</div>${r.q.passage ? `<small class="muted">Κείμενο: ${esc(r.q.passage.title)}</small>` : ''}<p>${esc(r.q.q)}</p><small>Σωστό: <b>${esc(optTxt(r.q, r.q.answer))}</b></small></div>`).join('');
+  view(`<div class="top"><button class="ghost" onclick="progress()">←</button><h2>👨‍👦 Για τον γονιό</h2></div>
+    <h3>Επίπεδο ανά ενότητα</h3><p class="small muted">«Διαγνωστικά»: σωστές/ερωτήσεις σε κάθε δυσκολία (★ εύκολη, ★★ μέτρια, ★★★ επίπεδο εξετάσεων). «Εκτίμηση»: το επίπεδο που βγαίνει από αυτά. «Τώρα»: το επίπεδο της εφαρμογής, που ανεβαίνει με 3 σωστές στη σειρά και πέφτει με 2 λάθη.${dxAll() ? '' : ' Η εκτίμηση οριστικοποιείται μετά το 3ο διαγνωστικό.'}</p>
+    <h4>Μαθηματικά</h4>${lvTable(MCATS)}<h4>Γλώσσα</h4>${lvTable(LCATS)}
+    <h3>Τεστ και συνεδρίες</h3>${tests.map(testCard).join('')}${oldDx}${!tests.length && !oldDx ? '<p class="muted">Τίποτα ακόμα.</p>' : ''}
+    <h3>Λάθη για επανάληψη (${S.review.length})</h3>${rev || '<p class="muted">Κανένα.</p>'}`);
 }
 function backup() { const b = new Blob([JSON.stringify(S)], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = 'protypo-backup-' + today() + '.json'; a.click(); }
 
