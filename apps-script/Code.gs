@@ -32,6 +32,11 @@ function write_(data) {
   const v = x => x == null ? '' : x;
   // Ανάκτηση από τη συσκευή (κουμπί στη σελίδα γονιού): γράφεται μόνο αν το Sheet δεν έχει ήδη αυτό το τεστ
   let src = data.rows || [];
+  { // ό,τι υπάρχει ήδη (π.χ. αποστολή που έγινε αλλά η εφαρμογή δεν πήρε απάντηση) δεν ξαναγράφεται
+    const n = sh.getLastRow(), have = {};
+    if (n > 1) sh.getRange(2, 1, n - 1, 16).getValues().forEach(x => { if (x[0] instanceof Date) have[rowKey_(x[0], x[2], x[3], x[9], String(x[10]).trim(), x[15])] = 1; });
+    src = src.filter(r => !have[rowKey_(new Date(r.ts), r.mode, r.id, r.question, (data.student || '').trim(), r.pos)]);
+  }
   if (src.some(r => r.resent)) {
     const n = sh.getLastRow(), have = {};
     if (n > 1) sh.getRange(2, 3, n - 1, 9).getValues().forEach(x => { have[String(x[0]) + '|' + String(x[8])] = 1; });
@@ -61,7 +66,7 @@ const VCOL = { '💪': '#d3f9d8', '🙂': '#e7f5ff', '⚠️': '#fff3bf', '🔴'
 
 function buildAnalysis_(ss) {
   const src = ss.getSheetByName('Answers'), last = src ? src.getLastRow() : 0;
-  const stat = { rows: 0, by: {}, badDate: 0, ignored: 0 };
+  const stat = { rows: 0, by: {}, badDate: 0, ignored: 0, dups: 0 }, seen = {};
   if (last < 2) { console.log('Η καρτέλα Answers ' + (src ? 'δεν έχει γραμμές (μόνο επικεφαλίδα).' : 'δεν υπάρχει.') + ' Η εφαρμογή δεν έχει στείλει τίποτα ακόμα.'); return; }
   const tz = ss.getSpreadsheetTimeZone(), now = new Date();
   const day = d => Utilities.formatDate(new Date(d), tz, 'yyyy-MM-dd');
@@ -73,13 +78,14 @@ function buildAnalysis_(ss) {
     stat.rows++; stat.by[who || '(χωρίς όνομα)'] = (stat.by[who || '(χωρίς όνομα)'] || 0) + 1;
     if (!(t instanceof Date) || isNaN(t)) { stat.badDate++; return; }
     if (IGNORE.includes(who)) { stat.ignored++; return; }
+    const dk = rowKey_(t, mode, r[3], r[9], who, r[15]); if (seen[dk]) { stat.dups++; return; } seen[dk] = 1; // ίδια γραμμή σταλμένη 2 φορές
     if (cat && srcTag !== 'ΒΑΘΜΟΣ' && mode !== 'theory') all.push(rowObj_(r, tz));
     if (+r[24]) return; // αναπάντητη: φαίνεται στην καρτέλα «Τεστ», δεν μετράει στα ποσοστά
     if (srcTag === 'ΒΑΘΜΟΣ') scores.push({ t, mode: mode.replace(/-score$/, ''), pts: +r[6], max: +r[7], info: String(r[9]), sid: String(r[14] || ''), day: Utilities.formatDate(t, tz, 'yyyy-MM-dd') });
     else if (mode === 'theory') { theory[cat] = (theory[cat] || 0) + 1; events.push({ t, theory: cat }); }
     else if (cat) ans.push({ t, mode, cat, lvl: +r[5] || 0, ok: +r[6] ? 1 : 0, secs: +r[7] || 0, guess: +r[11] ? 1 : 0, why: String(r[12] || ''), text: String(r[13] || '') }); if (cat && srcTag !== 'ΒΑΘΜΟΣ' && mode !== 'theory') events.push(ans[ans.length - 1]);
   });
-  console.log(`Answers: ${stat.rows} γραμμές · ανά μαθητή: ${Object.keys(stat.by).map(k => k + ' ' + stat.by[k] + (IGNORE.includes(k) ? ' (αγνοείται: IGNORE)' : '')).join(', ')}` + (stat.badDate ? ` · ${stat.badDate} χωρίς σωστή ημερομηνία` : '') + ` · ερωτήσεις που μετράνε: ${ans.length}`);
+  console.log(`Answers: ${stat.rows} γραμμές · ανά μαθητή: ${Object.keys(stat.by).map(k => k + ' ' + stat.by[k] + (IGNORE.includes(k) ? ' (αγνοείται: IGNORE)' : '')).join(', ')}` + (stat.badDate ? ` · ${stat.badDate} χωρίς σωστή ημερομηνία` : '') + (stat.dups ? ` · ${stat.dups} διπλές (αγνοούνται)` : '') + ` · ερωτήσεις που μετράνε: ${ans.length}`);
   if (!ans.length) { console.log('Δεν υπάρχουν ερωτήσεις για ανάλυση. Αν όλες είναι από όνομα της λίστας IGNORE (γραμμή 6), βγάλτε το από εκεί.'); return; }
 
   // ---- ανά κατηγορία ----
@@ -130,7 +136,7 @@ function buildAnalysis_(ss) {
   const notes = [
     `Συνολικά ${tot} ερωτήσεις, ${P(totOk / tot)} σωστές (Μαθηματικά ${P(accOf(mathA))} σε ${mathA.length}, Γλώσσα ${glA.length ? P(accOf(glA)) : '—'} σε ${glA.length}).`,
     `Τελευταίες 7 μέρες: δούλεψε ${days7}/7 μέρες, ${last7.length} ερωτήσεις, ~${Math.round(last7.reduce((s, a) => s + a.secs, 0) / 60)} λεπτά.` + (days7 <= 2 ? ' Λίγη δραστηριότητα: ίσως μια κουβέντα για το πρόγραμμα, χωρίς πίεση.' : ''),
-    dxScores.length ? 'Διαγνωστικά: ' + dxScores.map(s => `${modeName_(s.mode)} ${s.pts}/${s.max} (${P(s.pts / s.max)})`).join(' · ') : 'Διαγνωστικά: δεν έχουν γίνει ακόμα.',
+    dxScores.length ? 'Διαγνωστικά: ' + dxScores.map(s => `${modeName_(s.mode)} ${s.pts}/${s.max} μονάδες (${P(s.pts / s.max)})`).join(' · ') + ' · Η δυσκολία ανεβαίνει: το 1ο έχει εύκολες (★), το 2ο μέτριες (★★), το 3ο μέτριες και επιπέδου εξετάσεων. Δείτε την καρτέλα «Επίπεδο».' : 'Διαγνωστικά: δεν έχουν γίνει ακόμα.',
     ranked.length >= 2 ? '💪 Πιο δυνατά: ' + ranked.slice(0, Math.min(3, Math.floor(ranked.length / 2))).map(x => `${x[0]} ${P(x[1])}`).join(', ') : '💪/🌱 Δυνάμεις και αδυναμίες: χρειάζονται τουλάχιστον 8 ερωτήσεις σε 2+ κατηγορίες (ως τότε δες τον πίνακα «Διαγνωστικά»).',
     ranked.length >= 2 ? '🌱 Χρειάζονται δουλειά: ' + ranked.slice(-Math.min(3, Math.floor(ranked.length / 2))).reverse().map(x => `${x[0]} ${P(x[1])}`).join(', ') : '',
     slow.length ? '⏱ Πιο αργά (Μαθηματικά): ' + slow.map(k => `${k} ~${Math.round(C[k].secs / C[k].n)}″/ερώτηση`).join(', ') + ' (στις εξετάσεις ~225″/ερώτηση)' : '',
@@ -188,7 +194,8 @@ function buildAnalysis_(ss) {
   buildLevel_(ss, all, tz);
   buildTests_(ss, all, scores, tz);
   buildMistakes_(ss, all, tz);
-  console.log('Έτοιμο: καρτέλες Επίπεδο, Τεστ, Λάθη, Ανάλυση, Ημερολόγιο.');
+  buildFlat_(ss, all, tz);
+  console.log('Έτοιμο: καρτέλες Επίπεδο, Τεστ, Λάθη, Απαντήσεις, Ανάλυση, Ημερολόγιο.');
 }
 
 // ================= Καρτέλα «Ημερολόγιο» =================
@@ -295,7 +302,7 @@ function buildLevel_(ss, all, tz) {
   mine.forEach(a => { if (order.indexOf(a.cat) < 0) order.push(a.cat); });
   const dx = mine.filter(a => isDx_(a.mode) && !a.skip), pr = mine.filter(a => !isDx_(a.mode) && !a.skip);
   const dxDone = [...new Set(dx.map(a => a.mode))].sort();
-  const W = 13, out = [];
+  const W = 14, out = [];
   out.push({ v: [`Επίπεδο ανά ενότητα · ${student || '—'} · ενημερώθηκε ${Utilities.formatDate(new Date(), tz, 'dd/MM/yyyy HH:mm')}`], bold: true, size: 15 });
   out.push({ v: ['Διαγνωστικά: σωστές/ερωτήσεις σε κάθε δυσκολία (★ εύκολη, ★★ μέτρια, ★★★ επίπεδο εξετάσεων). «Εκτίμηση»: το επίπεδο που βγαίνει από αυτά. «Τώρα στην εφαρμογή»: ανεβαίνει με 3 σωστές στη σειρά, πέφτει με 2 λάθη.'] });
   out.push({ v: [`Διαγνωστικά που έγιναν: ${dxDone.length}/3` + (dxDone.length < 3 ? ' · η εκτίμηση είναι προσωρινή ως το 3ο.' : '') + (saved ? '' : ' · Το «Τώρα στην εφαρμογή» θα εμφανιστεί μετά τον επόμενο συγχρονισμό από την καινούρια έκδοση.')] });
@@ -310,11 +317,12 @@ function buildLevel_(ss, all, tz) {
     out.push({ v: ['🌱 Εδώ θα δουλέψουμε: ' + (ranked.filter(x => x[1] < .5).reverse().map(x => `${x[0]} ${Math.round(x[1] * 100)}%`).join(', ') || '—')], cbg: { 1: C_BAD } });
   }
   out.push({ v: [] });
-  const head = ['Ενότητα', 'Διαγν. ★', 'Διαγν. ★★', 'Διαγν. ★★★', 'Διαγν. σύνολο', 'Εκτίμηση από διαγνωστικά', 'Τώρα στην εφαρμογή', 'Εξάσκηση: ερωτήσεις', 'Εξάσκηση: % σωστά (14 μέρες)', 'Μέσος χρόνος', 'Μάντεψε (σωστές)', 'Συχνότερη αιτία λάθους', 'Σχόλιο'];
+  const head = ['Μάθημα', 'Ενότητα', 'Διαγν. ★', 'Διαγν. ★★', 'Διαγν. ★★★', 'Διαγν. σύνολο', 'Εκτίμηση από διαγνωστικά', 'Τώρα στην εφαρμογή', 'Εξάσκηση: ερωτήσεις', 'Εξάσκηση: % σωστά (14 μέρες)', 'Μέσος χρόνος', 'Μάντεψε (σωστές)', 'Συχνότερη αιτία λάθους', 'Σχόλιο'];
   const now = new Date();
-  const block = (title, cats) => {
-    out.push({ v: [title], bold: true, size: 13 });
-    out.push({ v: head, bold: true, bg: C_HEAD });
+  out.push({ v: ['Φίλτρο: πατήστε το ▼ σε κάθε επικεφαλίδα (π.χ. Μάθημα = Γλώσσα, ή ταξινόμηση κατά «Διαγν. σύνολο»).'] });
+  const headRow = out.length + 1;
+  out.push({ v: head, bold: true, bg: C_HEAD });
+  const block = (subj, cats) => {
     cats.forEach(k => {
       const d = dxLevel_(byCat[k] || []), lv = LV[k], p = pr.filter(a => a.cat === k), p14 = p.filter(a => (now - a.t) / 864e5 <= 14), every = mine.filter(a => a.cat === k && !a.skip);
       const g = every.filter(a => a.guess), why = {}; every.forEach(a => { if (a.why) why[a.why] = (why[a.why] || 0) + 1; });
@@ -326,17 +334,18 @@ function buildLevel_(ss, all, tz) {
       if (!isL(k) && every.length >= 2 && avg > 240) notes.push(`Αργός: ~${fmtS_(avg)} ανά ερώτηση (στις εξετάσεις ~3′45″).`);
       if (g.length >= 2) notes.push(`Μάντεψε ${g.length} φορές: κάποιες σωστές ίσως δεν είναι κατανόηση.`);
       const cell = i => d && d.L[i][1] ? `${d.L[i][0]}/${d.L[i][1]}` : '';
-      out.push({ v: [k.replace(/^Γλώσσα · /, ''), cell(0), cell(1), cell(2), d ? `${d.k}/${d.n} (${pctS_(d.k, d.n)})` : '', d ? LEVEL_NAME[d.lv] : '—', lv ? LEVEL_NAME[lv.lv] + (lv.open ? '' : ' 🔒') : '', p.length || '', pAcc == null ? '' : Math.round(pAcc * 100) + '%', every.length ? fmtS_(avg) : '', g.length ? `${g.length} (${g.filter(a => a.ok).length})` : '', Object.keys(why).sort((a, b) => why[b] - why[a])[0] || '', notes.join(' ')],
-        cbg: { 2: d && accColor_(d.L[0][0], d.L[0][1]), 3: d && accColor_(d.L[1][0], d.L[1][1]), 4: d && accColor_(d.L[2][0], d.L[2][1]), 5: d && accColor_(d.k, d.n), 6: d && [null, C_BAD, C_MID, C_GOOD][d.lv], 9: p14.length >= 5 && accColor_(pAcc, 1) } });
+      out.push({ v: [subj, k.replace(/^Γλώσσα · /, ''), cell(0), cell(1), cell(2), d ? `${d.k}/${d.n} (${pctS_(d.k, d.n)})` : '', d ? LEVEL_NAME[d.lv] : '—', lv ? LEVEL_NAME[lv.lv] + (lv.open ? '' : ' 🔒') : '', p.length || '', pAcc == null ? '' : Math.round(pAcc * 100) + '%', every.length ? fmtS_(avg) : '', g.length ? `${g.length} (${g.filter(a => a.ok).length})` : '', Object.keys(why).sort((a, b) => why[b] - why[a])[0] || '', notes.join(' ')],
+        cbg: { 3: d && accColor_(d.L[0][0], d.L[0][1]), 4: d && accColor_(d.L[1][0], d.L[1][1]), 5: d && accColor_(d.L[2][0], d.L[2][1]), 6: d && accColor_(d.k, d.n), 7: d && [null, C_BAD, C_MID, C_GOOD][d.lv], 10: p14.length >= 5 && accColor_(pAcc, 1) } });
     });
-    out.push({ v: [] });
   };
-  block('🔢 Μαθηματικά', order.filter(k => k && !isL(k)));
-  block('📚 Γλώσσα', order.filter(isL));
+  block('Μαθηματικά', order.filter(k => k && !isL(k)));
+  block('Γλώσσα', order.filter(isL));
   let sh = ss.getSheetByName('Επίπεδο'); if (!sh) sh = ss.insertSheet('Επίπεδο', 0);
+  const keep = saveFilter_(sh);
   paint_(sh, out, W);
-  sh.setColumnWidth(1, 230); [2, 3, 4].forEach(c => sh.setColumnWidth(c, 70)); sh.setColumnWidth(6, 170); sh.setColumnWidth(7, 170); sh.setColumnWidth(13, 520);
-  sh.getRange(1, 13, out.length, 1).setWrap(true);
+  setFilter_(sh, headRow, out.length - headRow + 1, W, keep);
+  sh.setColumnWidth(1, 100); sh.setColumnWidth(2, 210); [3, 4, 5].forEach(c => sh.setColumnWidth(c, 70)); sh.setColumnWidth(7, 170); sh.setColumnWidth(8, 170); sh.setColumnWidth(14, 520);
+  sh.getRange(1, 14, out.length, 1).setWrap(true); sh.setFrozenRows(headRow);
 }
 
 // ================= Καρτέλα «Τεστ»: κάθε ερώτηση κάθε τεστ =================
@@ -376,11 +385,93 @@ function buildTests_(ss, all, scores, tz) {
 // ================= Καρτέλα «Λάθη»: όλα τα λάθη, νεότερα πάνω =================
 function buildMistakes_(ss, all, tz) {
   const wrong = all.filter(a => !a.ok && !a.skip).sort((a, b) => b.t - a.t).slice(0, 500), W = 12, out = [];
+  const tName = a => isDx_(a.mode) ? 'Διαγνωστικό ' + a.mode.slice(-1) : modeName_(a.mode);
   out.push({ v: [`Όλα τα λάθη (${all.filter(a => !a.ok && !a.skip).length}) · νεότερα πάνω, ως 500`], bold: true, size: 15 });
   out.push({ v: ['Ημερομηνία', 'Πού', 'Ενότητα', '★', 'Ερώτηση', 'Απάντησε', 'Σωστή απάντηση', 'Χρόνος', 'Μάντεψε', 'Αιτία λάθους', 'Θεωρία (πριν/μετά)', 'Λύση'], bold: true, bg: C_HEAD });
   wrong.forEach(a => out.push({ v: [Utilities.formatDate(a.t, tz, 'dd/MM HH:mm'), isDx_(a.mode) ? 'Διαγνωστικό ' + a.mode.slice(-1) : modeName_(a.mode), a.cat.replace(/^Γλώσσα · /, 'Γλ. '), stars_(a.lvl), (a.text ? `[${a.text}] ` : '') + a.q, a.chosen || '(δεν καταγράφηκε)', a.correct || '(δεν καταγράφηκε)', fmtS_(a.secs), a.guess ? '🤔' : '', a.why, (a.th || a.thAfter) ? `${a.th}/${a.thAfter}` : '', a.sol] }));
   let sh = ss.getSheetByName('Λάθη'); if (!sh) sh = ss.insertSheet('Λάθη', 2);
+  const keep = saveFilter_(sh);
   paint_(sh, out, W);
+  setFilter_(sh, 2, out.length - 1, W, keep);
   sh.setColumnWidth(3, 170); sh.setColumnWidth(5, 420); sh.setColumnWidth(6, 180); sh.setColumnWidth(7, 180); sh.setColumnWidth(12, 380);
   sh.getRange(1, 5, out.length, 8).setWrap(true); sh.setFrozenRows(2);
+}
+
+
+// Κλειδί για να αναγνωρίζεται η ίδια γραμμή αν σταλεί δύο φορές
+function rowKey_(t, mode, id, q, who, pos) { return [Math.round(new Date(t).getTime() / 1000), mode, id == null ? '' : id, String(q == null ? '' : q).slice(0, 40), who, pos == null ? '' : pos].join('|'); }
+
+// Φίλτρα: κρατάμε ό,τι είχε διαλέξει ο γονιός και τα ξαναβάζουμε μετά το ξαναγράψιμο
+function saveFilter_(sh) {
+  const f = sh.getFilter(); if (!f) return null;
+  const keep = {}, n = f.getRange().getNumColumns();
+  for (let c = 1; c <= n; c++) { const cr = f.getColumnFilterCriteria(c); if (cr) keep[c] = cr; }
+  f.remove(); return keep;
+}
+function setFilter_(sh, row, nrows, W, keep) {
+  if (nrows < 1) return;
+  const f = sh.getRange(row, 1, Math.max(2, nrows), W).createFilter();
+  if (keep) Object.keys(keep).forEach(c => { if (+c <= W) try { f.setColumnFilterCriteria(+c, keep[c]); } catch (e) { } });
+}
+
+// ================= Καρτέλα «Απαντήσεις»: όλες οι ερωτήσεις σε έναν πίνακα με φίλτρα =================
+// Μία γραμμή ανά ερώτηση, νεότερες πάνω. Φίλτρο σε κάθε στήλη. Η «Ομαδοποίηση» (συγκεντρωτικός πίνακας) διαβάζει από εδώ.
+const FLAT = ['Ημερομηνία', 'Ώρα', 'Τι έκανε', 'Συνεδρία', 'Α/Α', 'Μάθημα', 'Ενότητα', 'Δυσκολία', 'Αποτέλεσμα', 'Σωστό (1/0)', 'Χρόνος (δευτ.)', 'Μάντεψε', 'Θεωρία', 'Αιτία λάθους', 'Ερώτηση', 'Απάντησε', 'Σωστή απάντηση', 'Λύση', 'Μαθητής'];
+function buildFlat_(ss, all, tz) {
+  const W = FLAT.length, tName = a => isDx_(a.mode) ? 'Διαγνωστικό ' + a.mode.slice(-1) : modeName_(a.mode);
+  const first = {}; all.forEach(a => { const k = a.sid || (a.mode + '|' + a.day + '|' + a.student); if (!first[k] || a.t < first[k]) first[k] = a.t; });
+  const rows = all.slice().sort((a, b) => b.t - a.t).map(a => {
+    const k = a.sid || (a.mode + '|' + a.day + '|' + a.student);
+    return [a.day, Utilities.formatDate(a.t, tz, 'HH:mm'), tName(a), tName(a) + ' · ' + Utilities.formatDate(first[k], tz, 'dd/MM HH:mm'), a.pos || '', a.cat.indexOf('Γλώσσα') === 0 ? 'Γλώσσα' : 'Μαθηματικά', a.cat.replace(/^Γλώσσα · /, ''), stars_(a.lvl),
+      a.skip ? '⏭ Αναπάντητη' : a.ok ? '✅ Σωστό' : '❌ Λάθος', a.skip ? '' : a.ok, a.skip ? '' : a.secs, a.guess ? 'Ναι' : '', (a.th || a.thAfter) ? 'Ναι' : '', a.why, (a.text ? `[${a.text}] ` : '') + a.q, a.chosen, a.correct, a.sol, a.student];
+  });
+  let sh = ss.getSheetByName('Απαντήσεις'); if (!sh) sh = ss.insertSheet('Απαντήσεις', 3);
+  const keep = saveFilter_(sh);
+  sh.clear();
+  sh.getRange(1, 1, 1, W).setValues([FLAT]).setFontWeight('bold').setBackground(C_HEAD);
+  if (rows.length) {
+    [1, 2, 3, 4, 6, 7, 8, 9, 12, 13, 14, 15, 16, 17, 18, 19].forEach(c => sh.getRange(2, c, rows.length, 1).setNumberFormat('@'));
+    sh.getRange(2, 1, rows.length, W).setValues(rows);
+    sh.getRange(2, 9, rows.length, 1).setBackgrounds(rows.map(r => [r[9] === 1 ? C_GOOD : r[9] === 0 ? C_BAD : C_HEAD]));
+  }
+  setFilter_(sh, 1, rows.length + 1, W, keep);
+  sh.setFrozenRows(1); sh.setColumnWidth(4, 200); sh.setColumnWidth(7, 170); sh.setColumnWidth(15, 420); sh.setColumnWidth(16, 160); sh.setColumnWidth(17, 160); sh.setColumnWidth(18, 300);
+  buildPivot_(ss, sh);
+}
+// «Ομαδοποίηση»: συγκεντρωτικός πίνακας (pivot) ανά Μάθημα → Ενότητα, φτιάχνεται μία φορά και μετά τον αλλάζει ο γονιός όπως θέλει.
+function buildPivot_(ss, src) {
+  if (ss.getSheetByName('Ομαδοποίηση')) return;
+  const sh = ss.insertSheet('Ομαδοποίηση', 4);
+  sh.getRange('A1').setValue('Ομαδοποίηση από την καρτέλα «Απαντήσεις». Αλλάξτε την από τον επεξεργαστή συγκεντρωτικού πίνακα (π.χ. σύρετε «Συνεδρία» ή «Δυσκολία» στις Στήλες, ή βάλτε φίλτρο «Τι έκανε»).').setFontWeight('bold');
+  const pv = sh.getRange('A3').createPivotTable(src.getRange(1, 1, 5000, FLAT.length));
+  pv.addRowGroup(6); pv.addRowGroup(7);
+  pv.addPivotValue(10, SpreadsheetApp.PivotTableSummarizeFunction.COUNT).setDisplayName('Ερωτήσεις');
+  pv.addPivotValue(10, SpreadsheetApp.PivotTableSummarizeFunction.AVERAGE).setDisplayName('% σωστά');
+  pv.addPivotValue(11, SpreadsheetApp.PivotTableSummarizeFunction.AVERAGE).setDisplayName('Μέσος χρόνος (δευτ.)');
+  pv.addFilter(7, SpreadsheetApp.newFilterCriteria().whenCellNotEmpty().build());
+  sh.getRange('D:D').setNumberFormat('0%'); sh.getRange('E:E').setNumberFormat('0');
+}
+
+// Προαιρετικό, χειροκίνητα (Εκτέλεση → removeDuplicates): σβήνει από την Answers γραμμές που γράφτηκαν δύο φορές.
+function removeDuplicates() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName('Answers'), n = sh.getLastRow();
+  if (n < 2) return;
+  const W = Math.max(sh.getLastColumn(), COLS.length), vals = sh.getRange(2, 1, n - 1, W).getValues(), seen = {}, keep = [];
+  vals.forEach(x => { const k = x[0] instanceof Date ? rowKey_(x[0], x[2], x[3], x[9], String(x[10]).trim(), x[15]) : Math.random(); if (!seen[k]) { seen[k] = 1; keep.push(x); } });
+  sh.getRange(2, 1, n - 1, W).clearContent();
+  if (keep.length) sh.getRange(2, 1, keep.length, W).setValues(keep);
+  console.log(`Answers: ${vals.length} γραμμές → ${keep.length} (σβήστηκαν ${vals.length - keep.length} διπλές).`);
+  buildAnalysis_(ss);
+}
+
+// Προαιρετικό, χειροκίνητα (Εκτέλεση → removeTestRows): σβήνει από την Answers τις γραμμές των ονομάτων της λίστας IGNORE.
+// Χωρίς αυτό οι γραμμές μένουν στην Answers αλλά δεν μετράνε πουθενά.
+function removeTestRows() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), sh = ss.getSheetByName('Answers'), n = sh.getLastRow();
+  if (n < 2) return;
+  const W = Math.max(sh.getLastColumn(), COLS.length), vals = sh.getRange(2, 1, n - 1, W).getValues(), keep = vals.filter(x => !IGNORE.includes(String(x[10]).trim()));
+  sh.getRange(2, 1, n - 1, W).clearContent();
+  if (keep.length) sh.getRange(2, 1, keep.length, W).setValues(keep);
+  console.log(`Σβήστηκαν ${vals.length - keep.length} γραμμές δοκιμών (${IGNORE.join(', ')}). Έμειναν ${keep.length}.`);
+  buildAnalysis_(ss);
 }

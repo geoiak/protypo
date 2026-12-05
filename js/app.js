@@ -20,10 +20,13 @@ CATS.forEach(c => S.cat[c] = S.cat[c] || { lv: 1, streak: 0, miss: 0, seen: 0, o
 const save = () => { try { localStorage.setItem(skey(P.cur), JSON.stringify(S)); const u = P.list.find(x => x.id === P.cur); if (S.name && !u) P.list.push({ id: P.cur, name: S.name }); else if (u) u.name = S.name || u.name; localStorage.setItem(PKEY, JSON.stringify(P)); } catch { } };
 
 // ---------- Συγχρονισμός με Google Sheet ----------
+let syncing = false; // μία αποστολή τη φορά: αλλιώς οι ίδιες γραμμές στέλνονταν 2–3 φορές
 async function sync(manual) {
+  if (syncing) { if (manual) toast('Ο συγχρονισμός είναι ήδη σε εξέλιξη…'); return; }
   if (S.test) { S.queue = []; save(); if (manual) progress(); return; } // δοκιμαστικός χρήστης: τίποτα στο Sheet
   if (!CONFIG.SHEET_URL || !S.queue.length || (!navigator.onLine && !manual)) { if (manual) progress(); return; }
   const rows = S.queue.slice(0, 200);
+  syncing = true;
   try {
     // Χωρίς no-cors: το Apps Script επιστρέφει κείμενο που μπορούμε να διαβάσουμε («ok» ή μήνυμα λάθους)
     const r = await fetch(CONFIG.SHEET_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ key: CONFIG.KEY, student: S.name || '', rows, levels: levelsNow() }) });
@@ -31,7 +34,9 @@ async function sync(manual) {
     if (txt === 'ok') { S.queue = S.queue.slice(rows.length); S.lastSync = new Date().toISOString(); S.syncErr = ''; }
     else S.syncErr = txt.slice(0, 80) || ('HTTP ' + r.status);
   } catch (e) { S.syncErr = 'χωρίς σύνδεση'; /* θα ξαναδοκιμάσει αργότερα */ }
+  syncing = false;
   save();
+  if (!S.syncErr && S.queue.length) return sync(manual); // επόμενη παρτίδα
   if (manual) progress();
 }
 window.addEventListener('online', () => sync());
