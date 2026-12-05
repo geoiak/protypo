@@ -366,6 +366,19 @@ function dxLevel(rs) {
     : `Σωστό ως ${'★'.repeat(lv)}, δυσκολεύεται στο ${'★'.repeat(Math.min(3, lv + 1))}: εκεί δουλεύουμε.`;
   return { lv, L, n, k, note: note + (n < 2 ? ' (μόνο 1 ερώτηση, λίγα δεδομένα)' : '') };
 }
+// Ξαναστέλνει στο Sheet τα διαγνωστικά που κρατά η συσκευή (ενότητα, επίπεδο, σωστό/λάθος, λεπτομέρειες αν υπάρχουν)
+function resendDx() {
+  DX.filter(k => S.dx[k]).forEach(k => {
+    const t = S.tests.find(x => x.mode === 'diagnostiko' + k), ts = new Date(S.dx[k] + 'T12:00:00').toISOString(), sid = 'dx' + k + '-resent';
+    const base = { ts, sid, mode: 'diagnostiko' + k, source: 'ΑΝΑΚΤΗΣΗ', resent: 1, guess: '', why: '', text: '', th: '', thAfter: '', solSecs: '', skip: '', elapsed: '', solution: '' };
+    const rows = t ? t.items.map((it, i) => ({ ...base, pos: i + 1, of: t.total, id: '', cat: catLabel(it.c), level: it.l, ok: it.ok, secs: it.s, question: it.q, chosen: optTxt({ options: it.o }, it.ch), correct: optTxt({ options: it.o }, it.a), options: '', guess: it.g || '', th: it.th || '', why: it.w || '' }))
+      : S.dxRes.filter(r => r.k === k).map((r, i) => ({ ...base, pos: i + 1, id: '', cat: catLabel(r.c), level: r.l, ok: r.ok ? 1 : 0, secs: '', question: '(από τη συσκευή: δεν κρατήθηκε το κείμενο)', chosen: '', correct: '', options: '' }));
+    S.queue.push(...rows);
+    const e = S.exams.find(x => x.mode === 'diagnostiko' + k);
+    if (e) S.queue.push({ ts, sid, mode: 'diagnostiko' + k + '-score', id: '', cat: '', level: '', ok: e.pts, secs: e.max, source: 'ΒΑΘΜΟΣ', question: `${e.pts}/${e.max} · ${e.answered}/${e.total} απαντήθηκαν (ανάκτηση)`, resent: 1 });
+  });
+  save(); toast('Στέλνω…'); sync(true).then(() => toast(S.syncErr ? 'Σφάλμα: ' + S.syncErr : 'Στάλθηκαν ✓'));
+}
 function parentView() {
   const by = {}; S.dxRes.forEach(r => (by[r.c] = by[r.c] || []).push(r));
   const lvRow = c => { const x = S.cat[c], d = dxLevel(by[c] || []), a = x.seen ? Math.round(x.ok / x.seen * 100) : null;
@@ -383,7 +396,10 @@ function parentView() {
     return `<details class="card"><summary><b>Διαγνωστικό ${k}</b> · ${S.dx[k]} · ${rs.filter(r => r.ok).length}/${rs.length} σωστές</summary><p class="small muted">Έγινε πριν από την αναλυτική καταγραφή: κρατήθηκαν μόνο ενότητα, επίπεδο και σωστό/λάθος. Οι λανθασμένες ερωτήσεις του είναι στα «Λάθη για επανάληψη» πιο κάτω.</p>${rs.map((r, i) => `<div class="pq ${r.ok ? 'ok' : 'no'}"><div class="pqh"><b>${i + 1}. ${r.ok ? '✅' : '❌'}</b> ${esc(NAME(r.c))} ${'★'.repeat(r.l)}</div></div>`).join('')}</details>`; }).join('');
   const tests = S.tests.slice().reverse();
   const rev = S.review.map(r => `<div class="pq no"><div class="pqh">${esc(NAME(r.q.cat))} ${'★'.repeat(r.q.level)} · ξανά στις ${r.due}</div>${r.q.passage ? `<small class="muted">Κείμενο: ${esc(r.q.passage.title)}</small>` : ''}<p>${esc(r.q.q)}</p><small>Σωστό: <b>${esc(optTxt(r.q, r.q.answer))}</b></small></div>`).join('');
+  const canResend = CONFIG.SHEET_URL && !S.test && Object.keys(S.dx).length;
   view(`<div class="top"><button class="ghost" onclick="progress()">←</button><h2>👨‍👦 Για τον γονιό</h2></div>
+    ${S.test ? '<div class="card warn"><b>⚠️ Δοκιμαστικός χρήστης:</b> τίποτα από αυτόν τον χρήστη δεν πηγαίνει στο Sheet (Ρυθμίσεις).</div>' : ''}
+    ${canResend ? '<button class="ghost wide" onclick="resendDx()">📤 Στείλε ξανά τα διαγνωστικά στο Sheet</button><p class="small muted">Για την περίπτωση που δεν έφτασαν. Ό,τι υπάρχει ήδη στο Sheet δεν διπλασιάζεται.</p>' : ''}
     <h3>Επίπεδο ανά ενότητα</h3><p class="small muted">«Διαγνωστικά»: σωστές/ερωτήσεις σε κάθε δυσκολία (★ εύκολη, ★★ μέτρια, ★★★ επίπεδο εξετάσεων). «Εκτίμηση»: το επίπεδο που βγαίνει από αυτά. «Τώρα»: το επίπεδο της εφαρμογής, που ανεβαίνει με 3 σωστές στη σειρά και πέφτει με 2 λάθη.${dxAll() ? '' : ' Η εκτίμηση οριστικοποιείται μετά το 3ο διαγνωστικό.'}</p>
     <h4>Μαθηματικά</h4>${lvTable(MCATS)}<h4>Γλώσσα</h4>${lvTable(LCATS)}
     <h3>Τεστ και συνεδρίες</h3>${tests.map(testCard).join('')}${oldDx}${!tests.length && !oldDx ? '<p class="muted">Τίποτα ακόμα.</p>' : ''}

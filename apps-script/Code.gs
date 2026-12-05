@@ -30,7 +30,14 @@ function write_(data) {
   if (!sh) { sh = ss.insertSheet('Answers'); sh.setFrozenRows(1); }
   if (sh.getRange(1, COLS.length).getValue() !== COLS[COLS.length - 1]) sh.getRange(1, 1, 1, COLS.length).setValues([COLS]).setFontWeight('bold');
   const v = x => x == null ? '' : x;
-  const rows = (data.rows || []).map(r => [new Date(r.ts), Utilities.formatDate(new Date(r.ts), tz, 'yyyy-MM-dd'), r.mode, v(r.id), v(r.cat), v(r.level), v(r.ok), v(r.secs), v(r.source), v(r.question), data.student || '', v(r.guess), v(r.why), v(r.text),
+  // Ανάκτηση από τη συσκευή (κουμπί στη σελίδα γονιού): γράφεται μόνο αν το Sheet δεν έχει ήδη αυτό το τεστ
+  let src = data.rows || [];
+  if (src.some(r => r.resent)) {
+    const n = sh.getLastRow(), have = {};
+    if (n > 1) sh.getRange(2, 3, n - 1, 9).getValues().forEach(x => { have[String(x[0]) + '|' + String(x[8])] = 1; });
+    src = src.filter(r => !r.resent || !have[r.mode + '|' + (data.student || '')]);
+  }
+  const rows = src.map(r => [new Date(r.ts), Utilities.formatDate(new Date(r.ts), tz, 'yyyy-MM-dd'), r.mode, v(r.id), v(r.cat), v(r.level), v(r.ok), v(r.secs), v(r.source), v(r.question), data.student || '', v(r.guess), v(r.why), v(r.text),
     v(r.sid), v(r.pos), v(r.of), v(r.chosen), v(r.correct), v(r.options), v(r.th), v(r.thAfter), v(r.solSecs), v(r.elapsed), v(r.skip), v(r.solution)]);
   if (rows.length) sh.getRange(sh.getLastRow() + 1, 1, rows.length, COLS.length).setValues(rows);
   if (data.levels && data.student) PropertiesService.getScriptProperties().setProperty('levels:' + data.student, JSON.stringify({ at: new Date().toISOString(), levels: data.levels }));
@@ -53,22 +60,27 @@ const verdict_ = (acc, n) => n < 5 ? '… λίγα δεδομένα' : acc >= .8
 const VCOL = { '💪': '#d3f9d8', '🙂': '#e7f5ff', '⚠️': '#fff3bf', '🔴': '#ffe3e3' };
 
 function buildAnalysis_(ss) {
-  const src = ss.getSheetByName('Answers'), last = src.getLastRow();
-  if (last < 2) return;
+  const src = ss.getSheetByName('Answers'), last = src ? src.getLastRow() : 0;
+  const stat = { rows: 0, by: {}, badDate: 0, ignored: 0 };
+  if (last < 2) { console.log('Η καρτέλα Answers ' + (src ? 'δεν έχει γραμμές (μόνο επικεφαλίδα).' : 'δεν υπάρχει.') + ' Η εφαρμογή δεν έχει στείλει τίποτα ακόμα.'); return; }
   const tz = ss.getSpreadsheetTimeZone(), now = new Date();
   const day = d => Utilities.formatDate(new Date(d), tz, 'yyyy-MM-dd');
   const ago = d => (now - new Date(d)) / 864e5;
   const ans = [], scores = [], theory = {}, events = [], all = [];
   src.getRange(2, 1, last - 1, COLS.length).getValues().forEach(r => {
-    const t = r[0], mode = String(r[2]), cat = String(r[4]), srcTag = r[8];
-    if (!(t instanceof Date) || IGNORE.includes(String(r[10]).trim())) return;
+    let t = r[0]; if (!(t instanceof Date) && r[0] !== '') t = new Date(r[0]);
+    const mode = String(r[2]), cat = String(r[4]), srcTag = r[8], who = String(r[10]).trim();
+    stat.rows++; stat.by[who || '(χωρίς όνομα)'] = (stat.by[who || '(χωρίς όνομα)'] || 0) + 1;
+    if (!(t instanceof Date) || isNaN(t)) { stat.badDate++; return; }
+    if (IGNORE.includes(who)) { stat.ignored++; return; }
     if (cat && srcTag !== 'ΒΑΘΜΟΣ' && mode !== 'theory') all.push(rowObj_(r, tz));
     if (+r[24]) return; // αναπάντητη: φαίνεται στην καρτέλα «Τεστ», δεν μετράει στα ποσοστά
     if (srcTag === 'ΒΑΘΜΟΣ') scores.push({ t, mode: mode.replace(/-score$/, ''), pts: +r[6], max: +r[7], info: String(r[9]), sid: String(r[14] || ''), day: Utilities.formatDate(t, tz, 'yyyy-MM-dd') });
     else if (mode === 'theory') { theory[cat] = (theory[cat] || 0) + 1; events.push({ t, theory: cat }); }
     else if (cat) ans.push({ t, mode, cat, lvl: +r[5] || 0, ok: +r[6] ? 1 : 0, secs: +r[7] || 0, guess: +r[11] ? 1 : 0, why: String(r[12] || ''), text: String(r[13] || '') }); if (cat && srcTag !== 'ΒΑΘΜΟΣ' && mode !== 'theory') events.push(ans[ans.length - 1]);
   });
-  if (!ans.length) return;
+  console.log(`Answers: ${stat.rows} γραμμές · ανά μαθητή: ${Object.keys(stat.by).map(k => k + ' ' + stat.by[k] + (IGNORE.includes(k) ? ' (αγνοείται: IGNORE)' : '')).join(', ')}` + (stat.badDate ? ` · ${stat.badDate} χωρίς σωστή ημερομηνία` : '') + ` · ερωτήσεις που μετράνε: ${ans.length}`);
+  if (!ans.length) { console.log('Δεν υπάρχουν ερωτήσεις για ανάλυση. Αν όλες είναι από όνομα της λίστας IGNORE (γραμμή 6), βγάλτε το από εκεί.'); return; }
 
   // ---- ανά κατηγορία ----
   const C = {};
@@ -176,6 +188,7 @@ function buildAnalysis_(ss) {
   buildLevel_(ss, all, tz);
   buildTests_(ss, all, scores, tz);
   buildMistakes_(ss, all, tz);
+  console.log('Έτοιμο: καρτέλες Επίπεδο, Τεστ, Λάθη, Ανάλυση, Ημερολόγιο.');
 }
 
 // ================= Καρτέλα «Ημερολόγιο» =================
